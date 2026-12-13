@@ -3,6 +3,12 @@ import { Hono } from 'hono'
 import type { MiddlewareHandler } from 'hono'
 import { cors } from 'hono/cors'
 import { z } from 'zod'
+import { cotizar, PORCENTAJE_ANTICIPO, type Tarifa, type Temporada } from '../lib/cotizacion.ts'
+import { hoyEnColombia, nochesEntre } from '../lib/fechas.ts'
+import { supabaseServidor } from '../lib/supabase.ts'
+
+/** Tope de noches por reserva desde la página. Las estadías largas se hablan por WhatsApp. */
+const NOCHES_MAXIMAS = 30
 
 export const publicas = new Hono<{ Bindings: Env }>()
 
@@ -44,11 +50,62 @@ const reserva = z
   })
   .refine(salidaDespuesDeLlegada, errorFechas)
 
-publicas.post('/cotizar', zValidator('json', cotizacion), (c) => {
-  const datos = c.req.valid('json')
-  // Pendiente: leer temporadas y tarifas de Supabase y devolver
-  // precio por noche, total, anticipo (30 %) y saldo.
-  return c.json({ error: 'pendiente', recibido: datos }, 501)
+publicas.post('/cotizar', zValidator('json', cotizacion), async (c) => {
+  const { llegada, salida, huespedes, cabanaId } = c.req.valid('json')
+
+  if (llegada < hoyEnColombia()) {
+    return c.json({ error: 'La llegada no puede ser en una fecha que ya pasó.' }, 400)
+  }
+  const noches = nochesEntre(llegada, salida)
+  if (noches.length > NOCHES_MAXIMAS) {
+    return c.json({ error: `Desde la página se reservan máximo ${NOCHES_MAXIMAS} noches.` }, 400)
+  }
+  const ultimaNoche = noches[noches.length - 1]
+
+  const supabase = supabaseServidor(c.env)
+  const [resTemporadas, resTarifas, resCabanas, resOcupadas] = await Promise.all([
+    // Solo las temporadas que se cruzan con la estadía.
+    supabase.from('temporadas').select('tipo, desde, hasta').lte('desde', ultimaNoche).gte('hasta', llegada),
+    supabase.from('tarifas').select('tipo, precio_base, precio_max, huespedes_base'),
+    supabase.from('cabanas').select('id, nombre, capacidad').eq('activa', true).order('id'),
+    supabase
+      .from('disponibilidad')
+      .select('cabana_id')
+      .eq('libre', false)
+      .gte('noche', llegada)
+      .lt('noche', salida),
+  ])
+  // Se revisa cada respuesta por separado para que TypeScript sepa que `data` ya no es null.
+  if (resTemporadas.error || resTarifas.error || resCabanas.error || resOcupadas.error) {
+    console.error(
+      'Error al cotizar',
+      resTemporadas.error ?? resTarifas.error ?? resCabanas.error ?? resOcupadas.error,
+    )
+    return c.json({ error: 'No se pudo calcular la cotización. Intenta de nuevo.' }, 500)
+  }
+
+  // Una cabaña sirve si ninguna de las noches está ocupada y le caben los huéspedes.
+  const ocupadas = new Set(resOcupadas.data.map((f) => f.cabana_id as number))
+  const cabanasLibres = resCabanas.data
+    .filter((cab) => !ocupadas.has(cab.id) && cab.capacidad >= huespedes)
+    .filter((cab) => cabanaId === undefined || cab.id === cabanaId)
+    .map((cab) => ({ id: cab.id as number, nombre: cab.nombre as string }))
+
+  const precio = cotizar(
+    noches,
+    huespedes,
+    resTemporadas.data as Temporada[],
+    resTarifas.data as Tarifa[],
+  )
+
+  return c.json({
+    llegada,
+    salida,
+    huespedes,
+    ...precio,
+    porcentajeAnticipo: PORCENTAJE_ANTICIPO,
+    cabanasLibres,
+  })
 })
 
 publicas.post('/reservas', zValidator('json', reserva), (c) => {
