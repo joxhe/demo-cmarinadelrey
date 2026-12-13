@@ -5,6 +5,8 @@ import { browser } from "react-dom";
 import { DayPicker, type DateRange } from "react-day-picker";
 import { es } from "react-day-picker/locale";
 import "react-day-picker/style.css";
+import FormularioReserva from "@/components/FormularioReserva";
+import { mostrarFecha, pesos } from "@/lib/formato";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL;
 const HUESPEDES_MAX = 6;
@@ -29,27 +31,12 @@ const NOMBRE_TEMPORADA: Record<TipoTemporada, string> = {
   alta: "temporada alta",
 };
 
-const pesos = new Intl.NumberFormat("es-CO", {
-  style: "currency",
-  currency: "COP",
-  maximumFractionDigits: 0,
-});
-
-const formatoFecha = new Intl.DateTimeFormat("es-CO", {
-  weekday: "short",
-  day: "numeric",
-  month: "short",
-  timeZone: "UTC",
-});
-
 /** Fecha del calendario (hora local) → AAAA-MM-DD. */
 function aTexto(d: Date): string {
   const mes = String(d.getMonth() + 1).padStart(2, "0");
   const dia = String(d.getDate()).padStart(2, "0");
   return `${d.getFullYear()}-${mes}-${dia}`;
 }
-
-const mostrarFecha = (texto: string) => formatoFecha.format(new Date(`${texto}T00:00:00Z`));
 
 /** Junta las noches que cuestan lo mismo: "3 noches · temporada alta · $1.000.000". */
 function agruparNoches(noches: Cotizacion["noches"]) {
@@ -185,7 +172,13 @@ export default function Cotizador() {
           </div>
         </div>
 
-        <Resultado cotizacion={cotizacion} cargando={cargando} error={error} />
+        <Resultado
+          cotizacion={cotizacion}
+          cargando={cargando}
+          error={error}
+          // Si la cabaña se ocupó mientras el huésped llenaba el formulario, se vuelve a cotizar.
+          alOcuparse={() => void pedirCotizacion(rango, huespedes)}
+        />
       </div>
     </section>
   );
@@ -195,10 +188,12 @@ function Resultado({
   cotizacion,
   cargando,
   error,
+  alOcuparse,
 }: {
   cotizacion: Cotizacion | null;
   cargando: boolean;
   error: string | null;
+  alOcuparse: () => void;
 }) {
   if (error) {
     return <p className="rounded-xl bg-red-50 p-4 text-sm text-red-700">{error}</p>;
@@ -253,21 +248,24 @@ function Resultado({
         {hayCabanas ? (
           <>
             <p className="text-sm text-slate-700">
-              {cotizacion.cabanasLibres.length === 1
-                ? "Hay 1 cabaña libre para esas fechas:"
-                : `Hay ${cotizacion.cabanasLibres.length} cabañas libres para esas fechas:`}{" "}
-              <span className="font-medium">
-                {cotizacion.cabanasLibres.map((c) => c.nombre).join(", ")}
-              </span>
+              {cotizacion.cabanasLibres.length === 1 ? (
+                <>
+                  Queda 1 cabaña libre para esas fechas:{" "}
+                  <span className="font-medium">{cotizacion.cabanasLibres[0]?.nombre}</span>.
+                </>
+              ) : (
+                `Hay ${cotizacion.cabanasLibres.length} cabañas libres para esas fechas. Escoge una:`
+              )}
             </p>
-            <button
-              type="button"
-              disabled
-              className="mt-4 w-full rounded-full bg-teal-700 px-5 py-3 font-semibold text-white disabled:opacity-60"
-              title="Se conecta en el siguiente paso"
-            >
-              Reservar y pagar el anticipo (próximamente)
-            </button>
+            <FormularioReserva
+              llegada={cotizacion.llegada}
+              salida={cotizacion.salida}
+              huespedes={cotizacion.huespedes}
+              anticipo={cotizacion.anticipo}
+              cabanasLibres={cotizacion.cabanasLibres}
+              deshabilitado={cargando}
+              alOcuparse={alOcuparse}
+            />
           </>
         ) : (
           <p className="text-sm font-medium text-red-700">

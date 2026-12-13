@@ -9,3 +9,8 @@ export function supabaseServidor(env: Env) {
     auth: { persistSession: false, autoRefreshToken: false },
   })
 }
+
+export type ClienteSupabase = ReturnType<typeof supabaseServidor>
+
+/** Código de Postgres cuando una reserva se cruza con otra (restricción reservas_sin_cruce). */
+export const CRUCE_DE_RESERVAS = '23P01'

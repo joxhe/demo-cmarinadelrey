@@ -10,7 +10,10 @@ ANTHROPIC_API_KEY=
 # Smoobu → Settings → API. Se confirma cuando se active la prueba.
 SMOOBU_API_KEY=
 
-# Wompi, ambiente de pruebas → Desarrolladores
+# Wompi (comercios.wompi.co), ambiente de pruebas (Sandbox). En orden empiezan por
+# pub_test_, prv_test_, test_events_ y test_integrity_. Las de producción, por
+# pub_prod_, prv_prod_, prod_events_ y prod_integrity_.
+WOMPI_PUBLIC_KEY=
 WOMPI_PRIVATE_KEY=
 WOMPI_EVENTS_SECRET=
 WOMPI_INTEGRITY_SECRET=

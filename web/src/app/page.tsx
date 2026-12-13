@@ -4,36 +4,30 @@ import Cotizador from "@/components/Cotizador";
 
 export default function Inicio() {
   return (
-    <>
-      <div className="bg-amber-400 px-4 py-2 text-center text-sm font-medium text-amber-950">
-        Demo: las cabañas y las reservas son de prueba.
-      </div>
+    <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-10 sm:px-6">
+      <header className="mb-8">
+        <p className="text-sm font-semibold uppercase tracking-wide text-teal-700">
+          Coveñas, Sucre
+        </p>
+        <h1 className="mt-1 text-3xl font-semibold tracking-tight text-slate-900 sm:text-4xl">
+          Cabañas Marina del Rey
+        </h1>
+        <p className="mt-3 max-w-2xl text-slate-600">
+          Disponibilidad de las cabañas en tiempo real. Cuando entra una reserva por Airbnb,
+          Booking, Expedia o directa, el calendario se actualiza solo.
+        </p>
+      </header>
 
-      <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-10 sm:px-6">
-        <header className="mb-8">
-          <p className="text-sm font-semibold uppercase tracking-wide text-teal-700">
-            Coveñas, Sucre
-          </p>
-          <h1 className="mt-1 text-3xl font-semibold tracking-tight text-slate-900 sm:text-4xl">
-            Cabañas Marina del Rey
-          </h1>
-          <p className="mt-3 max-w-2xl text-slate-600">
-            Disponibilidad de las cabañas en tiempo real. Cuando entra una reserva por Airbnb,
-            Booking, Expedia o directa, el calendario se actualiza solo.
-          </p>
-        </header>
+      <Suspense fallback={<SeccionCargando titulo="Disponibilidad" />}>
+        <CalendarioEnVivo />
+      </Suspense>
 
-        <Suspense fallback={<SeccionCargando titulo="Disponibilidad" />}>
-          <CalendarioEnVivo />
+      <div className="mt-8">
+        <Suspense fallback={<SeccionCargando titulo="Cotiza tu estadía" />}>
+          <Cotizador />
         </Suspense>
-
-        <div className="mt-8">
-          <Suspense fallback={<SeccionCargando titulo="Cotiza tu estadía" />}>
-            <Cotizador />
-          </Suspense>
-        </div>
-      </main>
-    </>
+      </div>
+    </main>
   );
 }
 

@@ -3,31 +3,55 @@ import { Hono } from 'hono'
 import type { MiddlewareHandler } from 'hono'
 import { cors } from 'hono/cors'
 import { z } from 'zod'
-import { cotizar, PORCENTAJE_ANTICIPO, type Tarifa, type Temporada } from '../lib/cotizacion.ts'
-import { hoyEnColombia, nochesEntre } from '../lib/fechas.ts'
+import { consultarEstadia } from '../lib/estadias.ts'
+import {
+  aplicarPago,
+  apartarReserva,
+  enlaceParaReserva,
+  normalizarTelefono,
+  resumenPublico,
+  tiempoParaPagar,
+} from '../lib/reservas.ts'
 import { supabaseServidor } from '../lib/supabase.ts'
-
-/** Tope de noches por reserva desde la página. Las estadías largas se hablan por WhatsApp. */
-const NOCHES_MAXIMAS = 30
+import { consultarTransaccion, wompiConfigurado } from '../lib/wompi.ts'
 
 export const publicas = new Hono<{ Bindings: Env }>()
+
+const origenesPermitidos = (env: Env) => env.ORIGENES_PERMITIDOS.split(',').map((o) => o.trim())
 
 // Solo la página de las cabañas puede llamar estas rutas desde el navegador.
 // Va ruta por ruta para que no se aplique también a los webhooks.
 const corsPagina: MiddlewareHandler<{ Bindings: Env }> = (c, next) =>
-  cors({ origin: c.env.ORIGENES_PERMITIDOS.split(',').map((o) => o.trim()) })(c, next)
+  cors({ origin: origenesPermitidos(c.env) })(c, next)
 
 publicas.use('/cotizar', corsPagina)
 publicas.use('/reservas', corsPagina)
+publicas.use('/pagos/*', corsPagina)
+
+const SIN_WOMPI = 'El pago en línea todavía no está configurado (faltan las llaves de Wompi en la API).'
+
+/**
+ * Página a la que vuelve el huésped después de pagar en Wompi: la misma desde
+ * donde llamó, si está permitida; si no, la primera de la lista.
+ */
+function urlDeRegreso(env: Env, origen: string | undefined): string {
+  const permitidos = origenesPermitidos(env)
+  const pagina = origen && permitidos.includes(origen) ? origen : (permitidos[0] ?? '')
+  return `${pagina}/pago`
+}
+
+/** El primer error de validación, en un texto que se le puede mostrar al huésped. */
+const primerError = (error: { issues: readonly { message: string }[] }) =>
+  error.issues[0]?.message ?? 'Revisa los datos e intenta de nuevo.'
 
 // Las fechas llegan como AAAA-MM-DD; comparadas como texto quedan en orden.
 const salidaDespuesDeLlegada = (d: { llegada: string; salida: string }) => d.salida > d.llegada
-const errorFechas = { message: 'La salida debe ser después de la llegada', path: ['salida'] }
+const errorFechas = { message: 'La salida debe ser después de la llegada.', path: ['salida'] }
 
 const estadia = {
-  llegada: z.iso.date(),
-  salida: z.iso.date(),
-  huespedes: z.number().int().min(1).max(6),
+  llegada: z.iso.date('Revisa la fecha de llegada.'),
+  salida: z.iso.date('Revisa la fecha de salida.'),
+  huespedes: z.number().int().min(1).max(6, 'Máximo 6 huéspedes por cabaña.'),
 }
 
 const cotizacion = z
@@ -41,79 +65,92 @@ const cotizacion = z
 const reserva = z
   .object({
     ...estadia,
-    cabanaId: z.number().int().positive(),
-    nombre: z.string().trim().min(2).max(120),
-    telefono: z.string().trim().min(7).max(20),
-    correo: z.email(),
+    cabanaId: z.number('Escoge una cabaña.').int().positive(),
+    nombre: z.string().trim().min(2, 'Escribe tu nombre.').max(120),
+    telefono: z
+      .string()
+      .trim()
+      .transform(normalizarTelefono)
+      .refine((t) => /^\+\d{10,15}$/.test(t), 'Revisa el número de celular.'),
+    correo: z.email('Revisa el correo.'),
     // Ley 1581 de 2012: sin autorización no se guardan los datos.
-    aceptaDatos: z.literal(true),
+    aceptaDatos: z.literal(true, 'Para reservar tienes que autorizar el uso de tus datos.'),
   })
   .refine(salidaDespuesDeLlegada, errorFechas)
 
 publicas.post('/cotizar', zValidator('json', cotizacion), async (c) => {
-  const { llegada, salida, huespedes, cabanaId } = c.req.valid('json')
-
-  if (llegada < hoyEnColombia()) {
-    return c.json({ error: 'La llegada no puede ser en una fecha que ya pasó.' }, 400)
-  }
-  const noches = nochesEntre(llegada, salida)
-  if (noches.length > NOCHES_MAXIMAS) {
-    return c.json({ error: `Desde la página se reservan máximo ${NOCHES_MAXIMAS} noches.` }, 400)
-  }
-  const ultimaNoche = noches[noches.length - 1]
-
-  const supabase = supabaseServidor(c.env)
-  const [resTemporadas, resTarifas, resCabanas, resOcupadas] = await Promise.all([
-    // Solo las temporadas que se cruzan con la estadía.
-    supabase.from('temporadas').select('tipo, desde, hasta').lte('desde', ultimaNoche).gte('hasta', llegada),
-    supabase.from('tarifas').select('tipo, precio_base, precio_max, huespedes_base'),
-    supabase.from('cabanas').select('id, nombre, capacidad').eq('activa', true).order('id'),
-    supabase
-      .from('disponibilidad')
-      .select('cabana_id')
-      .eq('libre', false)
-      .gte('noche', llegada)
-      .lt('noche', salida),
-  ])
-  // Se revisa cada respuesta por separado para que TypeScript sepa que `data` ya no es null.
-  if (resTemporadas.error || resTarifas.error || resCabanas.error || resOcupadas.error) {
-    console.error(
-      'Error al cotizar',
-      resTemporadas.error ?? resTarifas.error ?? resCabanas.error ?? resOcupadas.error,
-    )
-    return c.json({ error: 'No se pudo calcular la cotización. Intenta de nuevo.' }, 500)
-  }
-
-  // Una cabaña sirve si ninguna de las noches está ocupada y le caben los huéspedes.
-  const ocupadas = new Set(resOcupadas.data.map((f) => f.cabana_id as number))
-  const cabanasLibres = resCabanas.data
-    .filter((cab) => !ocupadas.has(cab.id) && cab.capacidad >= huespedes)
-    .filter((cab) => cabanaId === undefined || cab.id === cabanaId)
-    .map((cab) => ({ id: cab.id as number, nombre: cab.nombre as string }))
-
-  const precio = cotizar(
-    noches,
-    huespedes,
-    resTemporadas.data as Temporada[],
-    resTarifas.data as Tarifa[],
-  )
-
-  return c.json({
-    llegada,
-    salida,
-    huespedes,
-    ...precio,
-    porcentajeAnticipo: PORCENTAJE_ANTICIPO,
-    cabanasLibres,
-  })
+  const resultado = await consultarEstadia(supabaseServidor(c.env), c.req.valid('json'))
+  if ('error' in resultado) return c.json({ error: resultado.error }, resultado.status)
+  return c.json(resultado.estadia)
 })
 
-publicas.post('/reservas', zValidator('json', reserva), (c) => {
-  const datos = c.req.valid('json')
-  // Pendiente:
-  // 1. Confirmar con Smoobu (checkApartmentAvailability) que la cabaña sigue libre.
-  // 2. Guardar el contacto y la reserva como 'apartada' por 30 minutos.
-  // 3. Marcar esas noches como ocupadas en `disponibilidad`.
-  // 4. Devolver el enlace de pago del anticipo en Wompi.
-  return c.json({ error: 'pendiente', recibido: datos }, 501)
+publicas.post(
+  '/reservas',
+  zValidator('json', reserva, (r, c) => {
+    if (!r.success) return c.json({ error: primerError(r.error) }, 400)
+  }),
+  async (c) => {
+    const datos = c.req.valid('json')
+    if (!wompiConfigurado(c.env)) return c.json({ error: SIN_WOMPI }, 503)
+    const supabase = supabaseServidor(c.env)
+
+    // El precio se calcula otra vez aquí: nunca se usa el que manda la página.
+    // consultarEstadia también vence los apartados viejos, para que no estorben.
+    const consulta = await consultarEstadia(supabase, datos)
+    if ('error' in consulta) return c.json({ error: consulta.error }, consulta.status)
+    const { estadia: precio } = consulta
+    const ocupada = { error: 'Esa cabaña se acaba de ocupar en esas fechas. Escoge otra.' }
+    if (precio.cabanasLibres.length === 0) return c.json(ocupada, 409)
+
+    // Pendiente (Smoobu): preguntarle con checkApartmentAvailability si la
+    // cabaña sigue libre, por si entró una reserva que todavía no ha avisado.
+
+    const apartada = await apartarReserva(supabase, {
+      cabanaId: datos.cabanaId,
+      llegada: datos.llegada,
+      salida: datos.salida,
+      huespedes: datos.huespedes,
+      total: precio.total,
+      anticipo: precio.anticipo,
+      nombre: datos.nombre,
+      telefono: datos.telefono,
+      correo: datos.correo,
+    })
+    if (!apartada) return c.json(ocupada, 409)
+
+    const urlPago = await enlaceParaReserva(c.env, apartada, urlDeRegreso(c.env, c.req.header('Origin')))
+    return c.json({ reserva: resumenPublico(apartada), urlPago }, 201)
+  },
+)
+
+/** Si un pago no pasó, se ofrece otro intento solo si quedan al menos 2 minutos. */
+const MINIMO_PARA_REINTENTAR_MS = 2 * 60_000
+
+// El huésped vuelve de Wompi a /pago?id=<transacción> y la página pregunta aquí.
+// Así se confirma la reserva aunque el aviso de Wompi no haya llegado (por
+// ejemplo, en local, donde Wompi no puede avisarle a la API).
+publicas.get('/pagos/:transaccion', async (c) => {
+  if (!wompiConfigurado(c.env)) return c.json({ error: SIN_WOMPI }, 503)
+  const id = c.req.param('transaccion')
+  if (!/^[\w-]{5,64}$/.test(id)) return c.json({ error: 'No encontramos ese pago.' }, 404)
+
+  const tx = await consultarTransaccion(c.env, id)
+  if (!tx) return c.json({ error: 'No encontramos ese pago.' }, 404)
+
+  const { reserva: r, problema } = await aplicarPago(supabaseServidor(c.env), tx)
+  if (problema) console.error(problema)
+  if (!r) return c.json({ error: 'Ese pago no corresponde a ninguna reserva.' }, 404)
+
+  const rechazado = tx.status === 'DECLINED' || tx.status === 'VOIDED' || tx.status === 'ERROR'
+  const puedeReintentar =
+    rechazado && r.estado === 'apartada' && tiempoParaPagar(r) > MINIMO_PARA_REINTENTAR_MS
+
+  return c.json({
+    estadoPago: tx.status,
+    reserva: resumenPublico(r),
+    urlPago: puedeReintentar
+      ? await enlaceParaReserva(c.env, r, urlDeRegreso(c.env, c.req.header('Origin')))
+      : null,
+    requiereRevision: problema !== null,
+  })
 })

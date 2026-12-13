@@ -28,7 +28,12 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       lang="es"
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
-      <body className="min-h-full flex flex-col">{children}</body>
+      <body className="min-h-full flex flex-col">
+        <div className="bg-amber-400 px-4 py-2 text-center text-sm font-medium text-amber-950">
+          Demo: las cabañas, las reservas y los pagos son de prueba.
+        </div>
+        {children}
+      </body>
     </html>
   );
 }

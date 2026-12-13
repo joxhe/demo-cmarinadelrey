@@ -37,6 +37,9 @@ yarn-error.log*
 # vercel
 .vercel
 
+# cloudflare (lo que genera la CLI `cf` al publicar)
+/.cloudflare/
+
 # typescript
 *.tsbuildinfo
 next-env.d.ts

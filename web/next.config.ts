@@ -9,6 +9,10 @@ const nextConfig: NextConfig = {
   // Sin servidor no hay optimizador de imágenes de Next.js.
   images: { unoptimized: true },
 
+  // En local la página se abre en http://lvh.me:3000 (un dominio que apunta a
+  // 127.0.0.1) porque Wompi bloquea las direcciones de regreso a localhost.
+  allowedDevOrigins: ["lvh.me"],
+
   // `cacheComponents` y `partialPrefetching` venían activados en la plantilla,
   // pero la exportación estática no los admite (ver static-exports.md en la
   // documentación de Next.js), así que se quitaron.

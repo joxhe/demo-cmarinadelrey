@@ -1,0 +1,232 @@
+// Reservas directas (las de la página y, más adelante, las del bot):
+// se apartan, se pagan con Wompi y se confirman.
+
+import { CRUCE_DE_RESERVAS, type ClienteSupabase } from './supabase.ts'
+import { enlaceDePago, type Transaccion } from './wompi.ts'
+
+/**
+ * Minutos que una reserva directa queda apartada mientras se paga el anticipo.
+ * Alcanza para tarjeta, Nequi o PSE, sin bloquear mucho tiempo la cabaña si el
+ * huésped no paga. Si cambia, cambiar también MINUTOS_APARTADO en la página.
+ */
+export const MINUTOS_APARTADO = 15
+
+/** Lo que se lee de una reserva para pagarla o mostrarla. */
+const CAMPOS = `
+  id, codigo, estado, llegada, salida, huespedes, total, anticipo, apartada_hasta,
+  cabanas ( nombre ),
+  contactos ( nombre, correo, telefono )
+`
+
+type EstadoReserva = 'apartada' | 'confirmada' | 'cancelada' | 'vencida'
+
+export type Reserva = {
+  id: string
+  codigo: string
+  estado: EstadoReserva
+  llegada: string
+  salida: string
+  huespedes: number
+  total: number
+  anticipo: number
+  apartada_hasta: string | null
+  cabanas: { nombre: string } | null
+  contactos: { nombre: string | null; correo: string | null; telefono: string | null } | null
+}
+
+// ---------------------------------------------------------------------------
+// Códigos y teléfonos
+// ---------------------------------------------------------------------------
+
+// Sin 0, O, 1, I ni L, para que el código se pueda dictar por teléfono.
+const LETRAS = '23456789ABCDEFGHJKMNPQRSTUVWXYZ'
+
+function aleatorio(largo: number): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(largo))
+  return Array.from(bytes, (b) => LETRAS.charAt(b % LETRAS.length)).join('')
+}
+
+/** Código de la reserva para el huésped y el anfitrión, p. ej. MDR-7K3P9Q. */
+const nuevoCodigo = () => `MDR-${aleatorio(6)}`
+
+/**
+ * Wompi no acepta dos pagos con la misma referencia, así que cada intento
+ * lleva el código de la reserva más un sufijo: MDR-7K3P9Q-4XZ2.
+ */
+const nuevaReferencia = (codigo: string) => `${codigo}-${aleatorio(4)}`
+
+/** MDR-7K3P9Q-4XZ2 → MDR-7K3P9Q */
+const codigoDeReferencia = (referencia: string) => referencia.split('-').slice(0, 2).join('-')
+
+/** Deja el celular como +57XXXXXXXXXX. Acepta "300 123 4567", "+57 300 123 4567"… */
+export function normalizarTelefono(texto: string): string {
+  const digitos = texto.replace(/\D/g, '')
+  if (!texto.trim().startsWith('+') && digitos.length === 10 && digitos.startsWith('3')) {
+    return `+57${digitos}`
+  }
+  return `+${digitos}`
+}
+
+// ---------------------------------------------------------------------------
+// Apartar
+// ---------------------------------------------------------------------------
+
+export type NuevaReserva = {
+  cabanaId: number
+  llegada: string
+  salida: string
+  huespedes: number
+  total: number
+  anticipo: number
+  nombre: string
+  telefono: string
+  correo: string
+}
+
+/**
+ * Guarda el contacto y aparta la cabaña por MINUTOS_APARTADO minutos.
+ * Devuelve null si otra reserva ganó esas noches un instante antes.
+ */
+export async function apartarReserva(
+  supabase: ClienteSupabase,
+  r: NuevaReserva,
+): Promise<Reserva | null> {
+  const ahora = new Date()
+
+  // Si el contacto ya existe (mismo celular), se actualizan su nombre y correo.
+  const contacto = await supabase
+    .from('contactos')
+    .upsert(
+      {
+        nombre: r.nombre,
+        telefono: r.telefono,
+        correo: r.correo,
+        canal: 'web',
+        acepta_datos: true,
+        acepta_datos_en: ahora.toISOString(),
+      },
+      { onConflict: 'telefono' },
+    )
+    .select('id')
+    .single()
+  if (contacto.error) throw new Error(`No se pudo guardar el contacto: ${contacto.error.message}`)
+
+  const insercion = await supabase
+    .from('reservas')
+    .insert({
+      cabana_id: r.cabanaId,
+      contacto_id: contacto.data.id,
+      llegada: r.llegada,
+      salida: r.salida,
+      huespedes: r.huespedes,
+      canal: 'directa',
+      estado: 'apartada',
+      total: r.total,
+      anticipo: r.anticipo,
+      apartada_hasta: new Date(ahora.getTime() + MINUTOS_APARTADO * 60_000).toISOString(),
+      codigo: nuevoCodigo(),
+    })
+    .select(CAMPOS)
+    .single()
+  // La base de datos no deja que dos reservas activas compartan noches.
+  if (insercion.error?.code === CRUCE_DE_RESERVAS) return null
+  if (insercion.error) throw new Error(`No se pudo apartar: ${insercion.error.message}`)
+  return insercion.data as unknown as Reserva
+}
+
+// ---------------------------------------------------------------------------
+// Pagar
+// ---------------------------------------------------------------------------
+
+async function buscarReserva(supabase: ClienteSupabase, codigo: string): Promise<Reserva | null> {
+  const { data, error } = await supabase.from('reservas').select(CAMPOS).eq('codigo', codigo).maybeSingle()
+  if (error) throw new Error(`No se pudo leer la reserva ${codigo}: ${error.message}`)
+  return data as unknown as Reserva | null
+}
+
+/** Enlace de Wompi para pagar el anticipo de una reserva apartada. */
+export function enlaceParaReserva(env: Env, r: Reserva, urlRegreso: string): Promise<string> {
+  if (!r.apartada_hasta) throw new Error(`La reserva ${r.codigo} no tiene hora límite de pago`)
+  return enlaceDePago(env, {
+    referencia: nuevaReferencia(r.codigo),
+    montoCentavos: r.anticipo * 100,
+    expiracion: new Date(r.apartada_hasta),
+    urlRegreso,
+    cliente: r.contactos ?? { nombre: null, correo: null, telefono: null },
+  })
+}
+
+/** Milisegundos que le quedan al apartado para pagarse. */
+export const tiempoParaPagar = (r: Reserva) =>
+  r.apartada_hasta ? new Date(r.apartada_hasta).getTime() - Date.now() : 0
+
+export type ResultadoPago = {
+  reserva: Reserva | null
+  /** Algo que el anfitrión tiene que revisar a mano (p. ej. devolver un pago). */
+  problema: string | null
+}
+
+/**
+ * Aplica a la reserva lo que dice Wompi de una transacción. Se puede llamar
+ * varias veces con la misma transacción (aviso de Wompi y regreso del huésped):
+ * solo la primera confirma.
+ */
+export async function aplicarPago(supabase: ClienteSupabase, tx: Transaccion): Promise<ResultadoPago> {
+  const reserva = await buscarReserva(supabase, codigoDeReferencia(tx.reference))
+  if (!reserva) {
+    return { reserva: null, problema: `Pago ${tx.id} con referencia ${tx.reference}, que no es de ninguna reserva.` }
+  }
+
+  // Solo un pago aprobado cambia la reserva. Si lo rechazaron, sigue apartada
+  // y el huésped puede intentar otra vez mientras le quede tiempo.
+  if (tx.status !== 'APPROVED' || reserva.estado === 'confirmada') return { reserva, problema: null }
+
+  if (tx.currency !== 'COP' || tx.amount_in_cents !== reserva.anticipo * 100) {
+    return {
+      reserva,
+      problema: `Pago ${tx.id} aprobado por ${tx.amount_in_cents / 100} ${tx.currency}, pero el anticipo de ${reserva.codigo} es ${reserva.anticipo} COP. Revisar a mano.`,
+    }
+  }
+  if (reserva.estado === 'cancelada') {
+    return {
+      reserva,
+      problema: `Pago ${tx.id} aprobado para ${reserva.codigo}, que estaba cancelada. Hay que devolver el dinero.`,
+    }
+  }
+
+  // Apartada, o vencida si el pago llegó tarde: se confirma si la cabaña sigue libre.
+  const ahora = new Date().toISOString()
+  const { data, error } = await supabase
+    .from('reservas')
+    .update({ estado: 'confirmada', wompi_transaccion: tx.id, pagada_en: ahora, actualizada_en: ahora })
+    .eq('id', reserva.id)
+    .in('estado', ['apartada', 'vencida'])
+    .select(CAMPOS)
+    .maybeSingle()
+  if (error?.code === CRUCE_DE_RESERVAS) {
+    return {
+      reserva,
+      problema: `Pago ${tx.id} aprobado para ${reserva.codigo}, pero el apartado venció y la cabaña ya se ocupó. Hay que devolver el dinero o mover la reserva.`,
+    }
+  }
+  if (error) throw new Error(`No se pudo confirmar ${reserva.codigo}: ${error.message}`)
+
+  // Pendiente (Smoobu): crear la reserva allá para que bloquee Airbnb, Booking y Expedia.
+
+  // Si `data` viene vacío, otro aviso la confirmó un instante antes.
+  return { reserva: (data as unknown as Reserva | null) ?? (await buscarReserva(supabase, reserva.codigo)), problema: null }
+}
+
+/** Lo que puede ver el huésped de su reserva (sin datos de contacto). */
+export const resumenPublico = (r: Reserva) => ({
+  codigo: r.codigo,
+  estado: r.estado,
+  cabana: r.cabanas?.nombre ?? null,
+  llegada: r.llegada,
+  salida: r.salida,
+  huespedes: r.huespedes,
+  total: r.total,
+  anticipo: r.anticipo,
+  saldo: r.total - r.anticipo,
+  apartadaHasta: r.apartada_hasta,
+})
