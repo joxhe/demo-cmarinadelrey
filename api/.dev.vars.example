@@ -1,0 +1,20 @@
+# Copia este archivo como .dev.vars (ese no se sube a Git) y llena los valores.
+# Los que todavía no uses pueden quedar vacíos.
+
+# Supabase → Project Settings → API Keys → Secret key (empieza por sb_secret_)
+SUPABASE_SECRET_KEY=
+
+# Consola de Anthropic → API Keys
+ANTHROPIC_API_KEY=
+
+# Smoobu → Settings → API. Se confirma cuando se active la prueba.
+SMOOBU_API_KEY=
+
+# Wompi, ambiente de pruebas → Desarrolladores
+WOMPI_PRIVATE_KEY=
+WOMPI_EVENTS_SECRET=
+WOMPI_INTEGRITY_SECRET=
+
+# Token propio para las URLs de los webhooks de Smoobu y Chatwoot.
+# Genera uno con:  node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+WEBHOOK_TOKEN=

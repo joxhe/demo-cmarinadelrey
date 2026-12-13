@@ -1,0 +1,29 @@
+import type { NextConfig } from "next";
+
+const nextConfig: NextConfig = {
+  // La página se exporta como archivos estáticos en la carpeta `out` y Cloudflare
+  // la sirve tal cual. Lo que necesita servidor (cotizar, reservar, el bot) vive
+  // en la API de Hono, en la carpeta `api`.
+  output: "export",
+
+  // Sin servidor no hay optimizador de imágenes de Next.js.
+  images: { unoptimized: true },
+
+  // `cacheComponents` y `partialPrefetching` venían activados en la plantilla,
+  // pero la exportación estática no los admite (ver static-exports.md en la
+  // documentación de Next.js), así que se quitaron.
+
+  turbopack: {
+    // La raíz es esta carpeta. Sin esto, Next.js se confunde con un
+    // package-lock.json suelto que hay en Documentos.
+    root: __dirname,
+    rules: {
+      "*.css": {
+        loaders: ["@tailwindcss/turbopack"],
+        as: "*.css",
+      },
+    },
+  },
+};
+
+export default nextConfig;
