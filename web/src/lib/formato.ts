@@ -23,3 +23,15 @@ const formatoHora = new Intl.DateTimeFormat("es-CO", {
 
 /** Instante → "3:45 p. m." en hora de Colombia. */
 export const mostrarHora = (instante: string) => formatoHora.format(new Date(instante));
+
+const formatoFechaHora = new Intl.DateTimeFormat("es-CO", {
+  day: "numeric",
+  month: "short",
+  hour: "numeric",
+  minute: "2-digit",
+  timeZone: "America/Bogota",
+});
+
+/** Instante → "19 de dic, 3:45 p. m." en hora de Colombia. El "p. m." no se parte en dos líneas. */
+export const mostrarFechaHora = (instante: string) =>
+  formatoFechaHora.format(new Date(instante)).replace(/\s(?=[ap]\.)|(?<=[ap]\.)\s(?=m\.)/g, "\u00a0");

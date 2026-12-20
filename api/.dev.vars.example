@@ -7,8 +7,10 @@ SUPABASE_SECRET_KEY=
 # Consola de Anthropic → API Keys
 ANTHROPIC_API_KEY=
 
-# Smoobu → Settings → API. Se confirma cuando se active la prueba.
+# Smoobu → Settings → Advanced → API Keys → Create API Key → Generate Secret.
+# El secreto se muestra una sola vez: cópialo apenas aparezca.
 SMOOBU_API_KEY=
+SMOOBU_API_SECRET=
 
 # Wompi (comercios.wompi.co), ambiente de pruebas (Sandbox). En orden empiezan por
 # pub_test_, prv_test_, test_events_ y test_integrity_. Las de producción, por

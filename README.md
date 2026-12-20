@@ -6,7 +6,7 @@ Demo del sistema de reservas de Cabañas Marina del Rey: página con calendario 
 |---|---|---|
 | `web/` | Página en Next.js, exportada como sitio estático | `npm run dev` (puerto 3000) |
 | `api/` | API en Hono sobre Cloudflare Workers, con la CLI `cf` | `npm run dev` |
-| `supabase/` | Migraciones de la base de datos | `npx supabase db push` |
+| `supabase/` | Migraciones de la base de datos | `npx supabase db push --remote` |
 
 ## Variables
 
@@ -34,16 +34,80 @@ La página publicada tiene que estar en `ORIGENES_PERMITIDOS` (`api/cloudflare.c
 
 Los datos de prueba (6 cabañas ficticias, tarifas, temporadas y reservas de ejemplo) están en `supabase/seed.sql`.
 
-Antes de cobrar, la API vuelve a confirmar con Smoobu que la cabaña sigue libre. Una tarea programada compara todo con Smoobu cada 15 minutos por si se perdió un aviso.
+Antes de apartar, la API vuelve a confirmar con Smoobu que la cabaña sigue libre. Una tarea programada compara todo con Smoobu cada 15 minutos por si se perdió un aviso.
+
+## Cómo se conecta con Smoobu
+
+- **Cabañas:** se emparejan por nombre (`Cabaña 1` … `Cabaña 6`). Para cambiar de cuenta basta con crear las mismas cabañas allá y cambiar `SMOOBU_API_KEY` y `SMOOBU_API_SECRET`. La llave necesita la casilla **Guest Data (PII)**.
+- **Avisos:** en Smoobu, Settings → Advanced → API Keys → Webhook URLs, va `https://cmarinadelrey-api.joxhe.workers.dev/webhooks/smoobu?token=<WEBHOOK_TOKEN>`. No traen firma, así que la API solo usa el id y le pregunta la reserva a Smoobu.
+- **Reservas directas:** cuando se paga el anticipo, la API las crea en Smoobu para que bloqueen los demás canales.
+- **Choques:** si llega una reserva de otro canal encima de un apartado sin pagar, el apartado se vence. Si choca con una confirmada, no se guarda y queda el problema en `eventos.error`.
+
+Desde `api/`:
+
+| Para qué | Comando |
+|---|---|
+| Probar la llave | `node --env-file=.dev.vars pruebas/smoobu.ts` |
+| Comparar todo con Smoobu ya mismo | `node --env-file=.dev.vars pruebas/sincronizar.ts` |
+| Simular una reserva (canal, cabaña, llegada, noches) | `node --env-file=.dev.vars pruebas/simular.ts airbnb 6 2027-01-20 3` |
+| Cancelar una simulada | `node --env-file=.dev.vars pruebas/simular.ts cancelar <id>` |
+
+Las simuladas entran a Smoobu como directas, con una marca en la nota que dice el canal: Smoobu no deja crear reservas de Airbnb, Booking o Expedia sin una cuenta real conectada.
+
+Si se vuelven a cargar los datos de prueba (`--include-seed`), primero hay que cancelar en Smoobu las reservas viejas, o van a chocar con las nuevas.
 
 ## Cómo se paga el anticipo
 
 1. El huésped cotiza en la página, escoge la cabaña y deja nombre, celular y correo.
 2. `POST /reservas` recalcula el precio y aparta la cabaña 15 minutos. La reserva queda `apartada` con un código (p. ej. `MDR-7K3P9Q`), y el calendario la muestra ocupada.
 3. El huésped paga el 30 % en el checkout de Wompi. Cada intento usa el código más un sufijo como referencia, porque Wompi no acepta referencias repetidas.
-4. Wompi lo devuelve a `/pago?id=<transacción>`. La página llama `GET /pagos/:id`, la API le pregunta a Wompi y, si el pago se aprobó por el monto correcto, la reserva pasa a `confirmada`.
+4. Wompi lo devuelve a `/pago?id=<transacción>`. La página llama `GET /pagos/:id`, la API le pregunta a Wompi y, si el pago se aprobó por el monto correcto, la reserva pasa a `confirmada` y se crea en Smoobu.
 5. Wompi también avisa a `/webhooks/wompi` (firma verificada con el secreto de eventos), por si el huésped cierra la pestaña antes de volver. Cada aviso queda en la tabla `eventos`.
 6. Si no paga, la reserva pasa a `vencida` 2 minutos después del límite y las noches vuelven a quedar libres. Lo hace la tarea programada (cada minuto, solo con la API publicada) y también cada cotización, así que en local basta con cotizar. Si el pago se rechaza, la cabaña sigue apartada hasta el límite para que el huésped pueda intentar otra vez.
+
+## Cancelaciones y devoluciones
+
+La política está en `POLITICA` (`api/src/lib/devoluciones.ts`) y es **provisional**. De ahí salen el texto que acepta el huésped y los cálculos. Cada reserva guarda la política que aceptó, así que un cambio no afecta las reservas viejas. Solo aplica a las directas.
+
+| Quién y cuándo cancela | Se devuelve del anticipo |
+|---|---|
+| Huésped, 4 días antes o más | 100 %, menos la comisión de Wompi |
+| Huésped, 3 o 2 días antes | 50 % |
+| Huésped, el día antes, el mismo día o no llega | Nada |
+| Huésped, dentro del derecho de retracto | 100 %, sin descuentos |
+| Anfitrión | 100 %, sin descuentos |
+
+- Al cancelar, las noches se liberan en la página y en Smoobu, y queda una fila `pendiente` en `devoluciones`.
+- Un pago que llegó cuando la cabaña ya estaba ocupada, o un segundo pago de la misma reserva, también queda ahí para devolver.
+- Si una directa pagada se cancela en Smoobu, el sistema no sabe quién la canceló. Sale en el panel para definir la devolución.
+
+También se puede cancelar sin el panel, desde `api/`: `node --env-file=.dev.vars pruebas/cancelar.ts MDR-XXXXXX huesped` muestra cuánto se devolvería, y con `confirmar` al final la cancela.
+
+### Cómo sale la plata
+
+1. El anfitrión le manda al huésped el enlace `/devolucion?e=<enlace>` desde el panel, y el huésped escribe ahí su cuenta.
+2. El dueño, o un delegado si no pasa de su tope, aprueba la devolución. Queda `enviada`, con quién la aprobó.
+3. Cuando el banco confirma, queda `hecha` con su comprobante. Si la rechaza, vuelve a `pendiente` y el huésped tiene que dar otra cuenta.
+4. Si la transferencia se hizo por fuera, se marca a mano con el número del comprobante. Eso no lo verifica nadie.
+5. El huésped dice en su página si le llegó. Si dice que no, o si un giro lleva más de 24 horas en camino, sale una alerta en el panel.
+
+**Los giros son simulados** (`mandarGiro` y `consultarGiro` en `api/src/lib/giros.ts`): no se mueve plata, y "llegan" a los 20 segundos. Su referencia empieza por `SIM-` y el panel los marca como "Giro simulado". Para mandarlos de verdad, el anfitrión tiene que activar [Pagos a terceros](https://docs.wompi.co/docs/colombia/introduccion-pagos-a-terceros/) en Wompi. Con llaves de producción (`prv_prod_`) la API no simula: solo deja marcar a mano.
+
+Cuentas de prueba: Nequi `3991111111` llega, `3992222222` la rechaza el banco y `3993333333` no tiene saldo para salir.
+
+## Panel del anfitrión
+
+Está en `/panel`: devoluciones, próximas reservas, la plata que entra y sale, y los avisos de Smoobu y Wompi. Se entra con un usuario de Supabase Auth que además esté en la tabla `panel_usuarios`. Se crean desde `api/`, y el comando muestra la contraseña una sola vez:
+
+| Para qué | Comando |
+|---|---|
+| Dueño de prueba (`dueno@example.com`) | `node --env-file=.dev.vars pruebas/usuario.ts` |
+| Otro dueño | `node --env-file=.dev.vars pruebas/usuario.ts correo@ejemplo.com "Nombre"` |
+| Delegado, con su tope en COP | `node --env-file=.dev.vars pruebas/usuario.ts correo@ejemplo.com "Nombre" 300000` |
+
+Si el usuario ya existe, le pone una contraseña nueva. Para quitarle el acceso a alguien, se borra en Supabase → Authentication → Users.
+
+## Probar pagos
 
 Para probar pagos en local, abre la página en `http://lvh.me:3000` y no en `localhost:3000`. Wompi bloquea (error 403) los enlaces que regresan a `localhost`, y `lvh.me` es un dominio público que apunta a tu propio computador.
 

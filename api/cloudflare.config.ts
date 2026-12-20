@@ -23,7 +23,9 @@ export default defineConfig({
       // Secretos: en local van en .dev.vars (ver .dev.vars.example).
       SUPABASE_SECRET_KEY: bindings.secret(),
       ANTHROPIC_API_KEY: bindings.secret(),
+      // Smoobu firma cada consulta con HMAC: hace falta la llave y su secreto.
       SMOOBU_API_KEY: bindings.secret(),
+      SMOOBU_API_SECRET: bindings.secret(),
       // La llave pública de Wompi no es secreta, pero va con las otras tres
       // para cambiar las cuatro juntas al pasar de pruebas a producción.
       WOMPI_PUBLIC_KEY: bindings.secret(),

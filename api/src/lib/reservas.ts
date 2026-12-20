@@ -1,6 +1,10 @@
 // Reservas directas (las de la página y, más adelante, las del bot):
 // se apartan, se pagan con Wompi y se confirman.
 
+import { anotarDevolucionCompleta } from './cancelaciones.ts'
+import type { Politica } from './devoluciones.ts'
+import { smoobuConfigurado } from './smoobu.ts'
+import { subirReserva } from './sincronizacion.ts'
 import { CRUCE_DE_RESERVAS, type ClienteSupabase } from './supabase.ts'
 import { enlaceDePago, type Transaccion } from './wompi.ts'
 
@@ -14,6 +18,7 @@ export const MINUTOS_APARTADO = 15
 /** Lo que se lee de una reserva para pagarla o mostrarla. */
 const CAMPOS = `
   id, codigo, estado, llegada, salida, huespedes, total, anticipo, apartada_hasta,
+  wompi_transaccion,
   cabanas ( nombre ),
   contactos ( nombre, correo, telefono )
 `
@@ -30,6 +35,7 @@ export type Reserva = {
   total: number
   anticipo: number
   apartada_hasta: string | null
+  wompi_transaccion: string | null
   cabanas: { nombre: string } | null
   contactos: { nombre: string | null; correo: string | null; telefono: string | null } | null
 }
@@ -81,6 +87,8 @@ export type NuevaReserva = {
   nombre: string
   telefono: string
   correo: string
+  /** La política de cancelación que aceptó, con el texto que leyó. */
+  politica: Politica & { texto: string[] }
 }
 
 /**
@@ -125,6 +133,8 @@ export async function apartarReserva(
       anticipo: r.anticipo,
       apartada_hasta: new Date(ahora.getTime() + MINUTOS_APARTADO * 60_000).toISOString(),
       codigo: nuevoCodigo(),
+      politica: r.politica,
+      politica_aceptada_en: ahora.toISOString(),
     })
     .select(CAMPOS)
     .single()
@@ -171,15 +181,20 @@ export type ResultadoPago = {
  * varias veces con la misma transacción (aviso de Wompi y regreso del huésped):
  * solo la primera confirma.
  */
-export async function aplicarPago(supabase: ClienteSupabase, tx: Transaccion): Promise<ResultadoPago> {
+export async function aplicarPago(
+  env: Env,
+  supabase: ClienteSupabase,
+  tx: Transaccion,
+): Promise<ResultadoPago> {
   const reserva = await buscarReserva(supabase, codigoDeReferencia(tx.reference))
   if (!reserva) {
     return { reserva: null, problema: `Pago ${tx.id} con referencia ${tx.reference}, que no es de ninguna reserva.` }
   }
 
   // Solo un pago aprobado cambia la reserva. Si lo rechazaron, sigue apartada
-  // y el huésped puede intentar otra vez mientras le quede tiempo.
-  if (tx.status !== 'APPROVED' || reserva.estado === 'confirmada') return { reserva, problema: null }
+  // y el huésped puede intentar otra vez mientras le quede tiempo. Si es el pago
+  // que ya la confirmó, no hay nada que hacer, aunque después la hayan cancelado.
+  if (tx.status !== 'APPROVED' || reserva.wompi_transaccion === tx.id) return { reserva, problema: null }
 
   if (tx.currency !== 'COP' || tx.amount_in_cents !== reserva.anticipo * 100) {
     return {
@@ -187,7 +202,23 @@ export async function aplicarPago(supabase: ClienteSupabase, tx: Transaccion): P
       problema: `Pago ${tx.id} aprobado por ${tx.amount_in_cents / 100} ${tx.currency}, pero el anticipo de ${reserva.codigo} es ${reserva.anticipo} COP. Revisar a mano.`,
     }
   }
+  const devolver = (motivo: 'pago_sin_cabana' | 'pago_repetido') =>
+    anotarDevolucionCompleta(supabase, {
+      reservaId: reserva.id,
+      transaccion: tx.id,
+      pagado: reserva.anticipo,
+      motivo,
+    })
+  // Pagó dos veces: por ejemplo, reintentó y el primer pago también se aprobó.
+  if (reserva.wompi_transaccion) {
+    await devolver('pago_repetido')
+    return {
+      reserva,
+      problema: `Pago ${tx.id} repetido: ${reserva.codigo} ya estaba pagada. Hay que devolver el dinero.`,
+    }
+  }
   if (reserva.estado === 'cancelada') {
+    await devolver('pago_sin_cabana')
     return {
       reserva,
       problema: `Pago ${tx.id} aprobado para ${reserva.codigo}, que estaba cancelada. Hay que devolver el dinero.`,
@@ -204,17 +235,28 @@ export async function aplicarPago(supabase: ClienteSupabase, tx: Transaccion): P
     .select(CAMPOS)
     .maybeSingle()
   if (error?.code === CRUCE_DE_RESERVAS) {
+    await devolver('pago_sin_cabana')
     return {
       reserva,
-      problema: `Pago ${tx.id} aprobado para ${reserva.codigo}, pero el apartado venció y la cabaña ya se ocupó. Hay que devolver el dinero o mover la reserva.`,
+      problema: `Pago ${tx.id} aprobado para ${reserva.codigo}, pero el apartado venció y la cabaña ya se ocupó. Hay que devolver el dinero.`,
     }
   }
   if (error) throw new Error(`No se pudo confirmar ${reserva.codigo}: ${error.message}`)
 
-  // Pendiente (Smoobu): crear la reserva allá para que bloquee Airbnb, Booking y Expedia.
-
   // Si `data` viene vacío, otro aviso la confirmó un instante antes.
-  return { reserva: (data as unknown as Reserva | null) ?? (await buscarReserva(supabase, reserva.codigo)), problema: null }
+  if (!data) return { reserva: await buscarReserva(supabase, reserva.codigo), problema: null }
+
+  // Se crea en Smoobu para que bloquee Airbnb, Booking y Expedia. Si Smoobu no
+  // contesta, el pago igual vale: la tarea de cada 15 minutos lo intenta de nuevo.
+  let problema: string | null = null
+  if (smoobuConfigurado(env)) {
+    try {
+      problema = await subirReserva(env, supabase, reserva.id)
+    } catch (error) {
+      console.error(`No se pudo subir ${reserva.codigo} a Smoobu. Se intentará más tarde.`, error)
+    }
+  }
+  return { reserva: data as unknown as Reserva, problema }
 }
 
 /** Lo que puede ver el huésped de su reserva (sin datos de contacto). */

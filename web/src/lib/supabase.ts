@@ -23,3 +23,19 @@ export function obtenerSupabase(): SupabaseClient {
   cliente ??= createClient(url, llave, { auth: { persistSession: false } });
   return cliente;
 }
+
+let clientePanel: SupabaseClient | null = null;
+
+/**
+ * Cliente para el panel del anfitrión. Es aparte porque este sí guarda la sesión
+ * en el navegador, para no pedir la contraseña cada vez que se abre.
+ */
+export function obtenerSupabasePanel(): SupabaseClient {
+  if (!url || !llave) {
+    throw new Error(
+      "Faltan NEXT_PUBLIC_SUPABASE_URL o NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY en web/.env.local",
+    );
+  }
+  clientePanel ??= createClient(url, llave, { auth: { storageKey: "panel-marina-del-rey" } });
+  return clientePanel;
+}

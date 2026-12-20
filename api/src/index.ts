@@ -1,5 +1,6 @@
 import { Hono } from 'hono'
 import { HTTPException } from 'hono/http-exception'
+import { panel } from './rutas/panel.ts'
 import { publicas } from './rutas/publicas.ts'
 import { webhooks } from './rutas/webhooks.ts'
 import { tareasProgramadas } from './tareas.ts'
@@ -10,6 +11,9 @@ app.get('/', (c) => c.json({ ok: true, servicio: 'cmarinadelrey-api' }))
 
 // Lo que llama la página: cotizar y reservar.
 app.route('/', publicas)
+
+// El panel del anfitrión. Pide sesión en todas sus rutas.
+app.route('/panel', panel)
 
 // Lo que llaman Smoobu, Wompi y Chatwoot.
 app.route('/webhooks', webhooks)

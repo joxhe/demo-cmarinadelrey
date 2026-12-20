@@ -127,6 +127,18 @@ export default function EstadoPago() {
     );
   }
 
+  if (reserva.estado === "cancelada") {
+    return (
+      <Aviso tono="neutro" titulo="Esta reserva fue cancelada">
+        <p>
+          Si te corresponde una devolución del anticipo, te la hacemos en máximo 15 días calendario.
+          Cualquier duda, escríbenos por WhatsApp con tu código{" "}
+          <strong className="font-semibold">{reserva.codigo}</strong>.
+        </p>
+      </Aviso>
+    );
+  }
+
   // Aprobado pero todavía sin confirmar: pasa solo por un instante.
   if (estadoPago === "PENDING" || estadoPago === "APPROVED") {
     return (

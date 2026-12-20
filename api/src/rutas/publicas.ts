@@ -1,9 +1,17 @@
 import { zValidator } from '@hono/zod-validator'
 import { Hono } from 'hono'
-import type { MiddlewareHandler } from 'hono'
-import { cors } from 'hono/cors'
 import { z } from 'zod'
+import { POLITICA, textoPolitica } from '../lib/devoluciones.ts'
 import { consultarEstadia } from '../lib/estadias.ts'
+import {
+  BANCOS,
+  confirmarLlegada,
+  cuentaCorta,
+  destino,
+  esSimulado,
+  guardarDestino,
+  revisarGiros,
+} from '../lib/giros.ts'
 import {
   aplicarPago,
   apartarReserva,
@@ -12,21 +20,18 @@ import {
   resumenPublico,
   tiempoParaPagar,
 } from '../lib/reservas.ts'
+import { smoobuConfigurado } from '../lib/smoobu.ts'
+import { sigueLibreEnSmoobu } from '../lib/sincronizacion.ts'
 import { supabaseServidor } from '../lib/supabase.ts'
 import { consultarTransaccion, wompiConfigurado } from '../lib/wompi.ts'
+import { corsPagina, origenesPermitidos, primerError } from './comun.ts'
 
 export const publicas = new Hono<{ Bindings: Env }>()
-
-const origenesPermitidos = (env: Env) => env.ORIGENES_PERMITIDOS.split(',').map((o) => o.trim())
-
-// Solo la página de las cabañas puede llamar estas rutas desde el navegador.
-// Va ruta por ruta para que no se aplique también a los webhooks.
-const corsPagina: MiddlewareHandler<{ Bindings: Env }> = (c, next) =>
-  cors({ origin: origenesPermitidos(c.env) })(c, next)
 
 publicas.use('/cotizar', corsPagina)
 publicas.use('/reservas', corsPagina)
 publicas.use('/pagos/*', corsPagina)
+publicas.use('/devoluciones/*', corsPagina)
 
 const SIN_WOMPI = 'El pago en línea todavía no está configurado (faltan las llaves de Wompi en la API).'
 
@@ -39,10 +44,6 @@ function urlDeRegreso(env: Env, origen: string | undefined): string {
   const pagina = origen && permitidos.includes(origen) ? origen : (permitidos[0] ?? '')
   return `${pagina}/pago`
 }
-
-/** El primer error de validación, en un texto que se le puede mostrar al huésped. */
-const primerError = (error: { issues: readonly { message: string }[] }) =>
-  error.issues[0]?.message ?? 'Revisa los datos e intenta de nuevo.'
 
 // Las fechas llegan como AAAA-MM-DD; comparadas como texto quedan en orden.
 const salidaDespuesDeLlegada = (d: { llegada: string; salida: string }) => d.salida > d.llegada
@@ -75,13 +76,15 @@ const reserva = z
     correo: z.email('Revisa el correo.'),
     // Ley 1581 de 2012: sin autorización no se guardan los datos.
     aceptaDatos: z.literal(true, 'Para reservar tienes que autorizar el uso de tus datos.'),
+    aceptaPolitica: z.literal(true, 'Para reservar tienes que aceptar la política de cancelación.'),
   })
   .refine(salidaDespuesDeLlegada, errorFechas)
 
 publicas.post('/cotizar', zValidator('json', cotizacion), async (c) => {
   const resultado = await consultarEstadia(supabaseServidor(c.env), c.req.valid('json'))
   if ('error' in resultado) return c.json({ error: resultado.error }, resultado.status)
-  return c.json(resultado.estadia)
+  const { estadia: cotizada } = resultado
+  return c.json({ ...cotizada, politicaCancelacion: textoPolitica(POLITICA, cotizada.anticipo) })
 })
 
 publicas.post(
@@ -102,8 +105,15 @@ publicas.post(
     const ocupada = { error: 'Esa cabaña se acaba de ocupar en esas fechas. Escoge otra.' }
     if (precio.cabanasLibres.length === 0) return c.json(ocupada, 409)
 
-    // Pendiente (Smoobu): preguntarle con checkApartmentAvailability si la
-    // cabaña sigue libre, por si entró una reserva que todavía no ha avisado.
+    // Por si entró una reserva de otro canal que Smoobu todavía no ha avisado.
+    // Si Smoobu no contesta, se sigue con lo que dice nuestra base de datos.
+    if (smoobuConfigurado(c.env)) {
+      const libre = await sigueLibreEnSmoobu(c.env, supabase, datos).catch((error: unknown) => {
+        console.error('No se pudo revisar la disponibilidad en Smoobu', error)
+        return true
+      })
+      if (!libre) return c.json(ocupada, 409)
+    }
 
     const apartada = await apartarReserva(supabase, {
       cabanaId: datos.cabanaId,
@@ -115,6 +125,7 @@ publicas.post(
       nombre: datos.nombre,
       telefono: datos.telefono,
       correo: datos.correo,
+      politica: { ...POLITICA, texto: textoPolitica(POLITICA, precio.anticipo) },
     })
     if (!apartada) return c.json(ocupada, 409)
 
@@ -137,7 +148,7 @@ publicas.get('/pagos/:transaccion', async (c) => {
   const tx = await consultarTransaccion(c.env, id)
   if (!tx) return c.json({ error: 'No encontramos ese pago.' }, 404)
 
-  const { reserva: r, problema } = await aplicarPago(supabaseServidor(c.env), tx)
+  const { reserva: r, problema } = await aplicarPago(c.env, supabaseServidor(c.env), tx)
   if (problema) console.error(problema)
   if (!r) return c.json({ error: 'Ese pago no corresponde a ninguna reserva.' }, 404)
 
@@ -154,3 +165,83 @@ publicas.get('/pagos/:transaccion', async (c) => {
     requiereRevision: problema !== null,
   })
 })
+
+// El huésped abre /devolucion?e=<enlace> para decir a qué cuenta se le devuelve
+// y ver cómo va. El enlace es un código imposible de adivinar, distinto en cada
+// devolución, y se lo manda el anfitrión desde el panel.
+const enlace = z.object({ enlace: z.uuid() })
+const ENLACE_MALO = { error: 'Este enlace no es válido. Pídele uno nuevo a las cabañas.' }
+
+publicas.get(
+  '/devoluciones/:enlace',
+  zValidator('param', enlace, (r, c) => {
+    if (!r.success) return c.json(ENLACE_MALO, 404)
+  }),
+  async (c) => {
+    const supabase = supabaseServidor(c.env)
+    await revisarGiros(c.env, supabase)
+    const { data, error } = await supabase
+      .from('devoluciones')
+      .select(
+        `estado, valor, pagado, limite, destino, hecha_en, ultimo_error, pago_id, huesped_confirma,
+         reservas ( codigo )`,
+      )
+      .eq('enlace', c.req.valid('param').enlace)
+      .maybeSingle()
+    if (error) throw new Error(`No se pudo leer la devolución: ${error.message}`)
+    if (!data) return c.json(ENLACE_MALO, 404)
+
+    const cuenta = destino.safeParse(data.destino)
+    return c.json({
+      codigo: (data.reservas as unknown as { codigo: string } | null)?.codigo ?? null,
+      estado: data.estado,
+      valor: data.valor,
+      pagado: data.pagado,
+      limite: data.limite,
+      hechaEn: data.hecha_en,
+      simulada: esSimulado(data.pago_id),
+      confirma: data.huesped_confirma,
+      // La cuenta nunca se devuelve completa, por si alguien más tiene el enlace.
+      cuenta: cuenta.success ? cuentaCorta(cuenta.data) : null,
+      // Solo si hay que escribir otra cuenta. Lo demás es asunto del anfitrión.
+      problema: cuenta.success ? null : data.ultimo_error,
+      bancos: BANCOS,
+    })
+  },
+)
+
+publicas.post(
+  '/devoluciones/:enlace/cuenta',
+  zValidator('param', enlace, (r, c) => {
+    if (!r.success) return c.json(ENLACE_MALO, 404)
+  }),
+  zValidator('json', destino, (r, c) => {
+    if (!r.success) return c.json({ error: primerError(r.error) }, 400)
+  }),
+  async (c) => {
+    const r = await guardarDestino(
+      supabaseServidor(c.env),
+      c.req.valid('param').enlace,
+      c.req.valid('json'),
+    )
+    return 'error' in r ? c.json({ error: r.error }, 409) : c.json(r)
+  },
+)
+
+publicas.post(
+  '/devoluciones/:enlace/confirmar',
+  zValidator('param', enlace, (r, c) => {
+    if (!r.success) return c.json(ENLACE_MALO, 404)
+  }),
+  zValidator('json', z.object({ llego: z.boolean() }), (r, c) => {
+    if (!r.success) return c.json({ error: 'Dinos si te llegó o no.' }, 400)
+  }),
+  async (c) => {
+    const r = await confirmarLlegada(
+      supabaseServidor(c.env),
+      c.req.valid('param').enlace,
+      c.req.valid('json').llego,
+    )
+    return 'error' in r ? c.json({ error: r.error }, 409) : c.json(r)
+  },
+)

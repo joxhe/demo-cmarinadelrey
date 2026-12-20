@@ -13,6 +13,7 @@ type Props = {
   huespedes: number;
   anticipo: number;
   cabanasLibres: { id: number; nombre: string }[];
+  politicaCancelacion: string[];
   /** Mientras se recalcula la cotización no se puede enviar. */
   deshabilitado: boolean;
   alOcuparse: () => void;
@@ -28,6 +29,7 @@ export default function FormularioReserva({
   huespedes,
   anticipo,
   cabanasLibres,
+  politicaCancelacion,
   deshabilitado,
   alOcuparse,
 }: Props) {
@@ -66,6 +68,7 @@ export default function FormularioReserva({
           telefono: campos.get("telefono"),
           correo: campos.get("correo"),
           aceptaDatos: campos.get("aceptaDatos") === "si",
+          aceptaPolitica: campos.get("aceptaPolitica") === "si",
         }),
       });
       const datos = await respuesta.json();
@@ -121,6 +124,19 @@ export default function FormularioReserva({
         <div className="sm:col-span-2">
           <Campo etiqueta="Correo" name="correo" type="email" autoComplete="email" required />
         </div>
+      </div>
+
+      <div className="rounded-lg border border-slate-200 bg-white p-4 text-sm text-slate-600">
+        <h3 className="font-medium text-slate-900">Si tienes que cancelar</h3>
+        <ul className="mt-2 list-disc space-y-1 pl-5">
+          {politicaCancelacion.map((frase) => (
+            <li key={frase}>{frase}</li>
+          ))}
+        </ul>
+        <label className="mt-3 flex gap-2 text-slate-700">
+          <input type="checkbox" name="aceptaPolitica" value="si" required className="mt-1 accent-teal-700" />
+          <span>Leí y acepto la política de cancelación.</span>
+        </label>
       </div>
 
       <label className="flex gap-2 text-sm text-slate-600">

@@ -23,6 +23,8 @@ type Cotizacion = {
   saldo: number;
   porcentajeAnticipo: number;
   cabanasLibres: { id: number; nombre: string }[];
+  /** La política de cancelación en frases, con los valores de esta cotización. */
+  politicaCancelacion: string[];
 };
 
 const NOMBRE_TEMPORADA: Record<TipoTemporada, string> = {
@@ -263,6 +265,7 @@ function Resultado({
               huespedes={cotizacion.huespedes}
               anticipo={cotizacion.anticipo}
               cabanasLibres={cotizacion.cabanasLibres}
+              politicaCancelacion={cotizacion.politicaCancelacion}
               deshabilitado={cargando}
               alOcuparse={alOcuparse}
             />
