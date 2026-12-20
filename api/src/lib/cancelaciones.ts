@@ -1,5 +1,5 @@
 // Cancelar reservas directas pagadas y anotar lo que hay que devolver.
-// Lo usa el panel del anfitrión y, más adelante, el bot.
+// Lo usa el panel del anfitrión. El bot no cancela: le pasa el chat a una persona.
 
 import {
   calcularDevolucion,

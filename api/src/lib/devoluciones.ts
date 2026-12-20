@@ -89,14 +89,14 @@ export function calcularDevolucion(d: {
 
 const deMayorAMenor = (p: Politica) => [...p.reglas].sort((a, b) => b.diasAntes - a.diasAntes)
 
-const pesos = new Intl.NumberFormat('es-CO', {
+export const pesos = new Intl.NumberFormat('es-CO', {
   style: 'currency',
   currency: 'COP',
   maximumFractionDigits: 0,
 })
 
-/** La política en frases, para la página y el bot. */
-export function textoPolitica(p: Politica, anticipo: number): string[] {
+/** La política en frases, para la página y el bot. Sin anticipo, no dice cuánto es la comisión. */
+export function textoPolitica(p: Politica, anticipo?: number): string[] {
   const reglas = deMayorAMenor(p)
   const frases = reglas.map(({ diasAntes, porcentaje }, i) => {
     const anterior = reglas[i - 1]
@@ -122,11 +122,11 @@ export function textoPolitica(p: Politica, anticipo: number): string[] {
   ]
 }
 
-function cuantoSeDevuelve(p: Politica, porcentaje: number, anticipo: number): string {
+function cuantoSeDevuelve(p: Politica, porcentaje: number, anticipo?: number): string {
   if (porcentaje < 100) return `te devolvemos el ${porcentaje} % del anticipo`
   if (!p.descuentaComision) return 'te devolvemos todo el anticipo'
-  const comision = pesos.format(comisionPasarela(anticipo))
-  return `te devolvemos el anticipo, menos la comisión de la pasarela de pagos (${comision})`
+  const comision = anticipo === undefined ? '' : ` (${pesos.format(comisionPasarela(anticipo))})`
+  return `te devolvemos el anticipo, menos la comisión de la pasarela de pagos${comision}`
 }
 
 /** entreDias(3, 2) → "3 o 2 días antes de tu llegada" */

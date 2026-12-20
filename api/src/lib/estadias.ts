@@ -1,5 +1,4 @@
-// Precio y cabañas libres para unas fechas. Lo usan /cotizar, /reservas y,
-// más adelante, el bot.
+// Precio y cabañas libres para unas fechas. Lo usan la página y el bot.
 
 import { cotizar, PORCENTAJE_ANTICIPO, type Tarifa, type Temporada } from './cotizacion.ts'
 import { hoyEnColombia, nochesEntre } from './fechas.ts'

@@ -4,8 +4,8 @@
 # Supabase → Project Settings → API Keys → Secret key (empieza por sb_secret_)
 SUPABASE_SECRET_KEY=
 
-# Consola de Anthropic → API Keys
-ANTHROPIC_API_KEY=
+# Chatwoot → Ajustes → Bots → el bot → Token de acceso. No es el token de tu perfil.
+CHATWOOT_BOT_TOKEN=
 
 # Smoobu → Settings → Advanced → API Keys → Create API Key → Generate Secret.
 # El secreto se muestra una sola vez: cópialo apenas aparezca.

@@ -11,6 +11,32 @@ export function fechaEnColombia(instante: Date): string {
 /** Fecha de hoy en Colombia. */
 export const hoyEnColombia = () => fechaEnColombia(new Date())
 
+/** "viernes 15 de enero de 2027" */
+export const fechaEnTexto = (fecha: string) =>
+  new Intl.DateTimeFormat('es-CO', { dateStyle: 'full', timeZone: 'UTC' })
+    .format(new Date(`${fecha}T00:00:00Z`))
+    .replace(',', '')
+
+/** La hora en Colombia, de 0 a 23. */
+export const horaEnColombia = (instante: Date) =>
+  Number(
+    new Intl.DateTimeFormat('en-US', {
+      hour: 'numeric',
+      hourCycle: 'h23',
+      timeZone: ZONA_HORARIA,
+    }).format(instante),
+  )
+
+/** "3:45 p. m.", en hora de Colombia. */
+export const horaEnTexto = (instante: Date) =>
+  new Intl.DateTimeFormat('es-CO', { timeStyle: 'short', timeZone: ZONA_HORARIA }).format(instante)
+
+export function sumarAnos(fecha: string, anos: number): string {
+  const d = new Date(`${fecha}T00:00:00Z`)
+  d.setUTCFullYear(d.getUTCFullYear() + anos)
+  return d.toISOString().slice(0, 10)
+}
+
 export function sumarDias(fecha: string, dias: number): string {
   const d = new Date(`${fecha}T00:00:00Z`)
   d.setUTCDate(d.getUTCDate() + dias)

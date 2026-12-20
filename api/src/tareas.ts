@@ -1,3 +1,4 @@
+import { retomarChats } from './bot/atender.ts'
 import { revisarGiros } from './lib/giros.ts'
 import { smoobuConfigurado } from './lib/smoobu.ts'
 import { sincronizarConSmoobu } from './lib/sincronizacion.ts'
@@ -22,6 +23,12 @@ export async function tareasProgramadas(
     await revisarGiros(env, supabase)
   } catch (error) {
     console.error('No se pudieron revisar los giros en camino', error)
+  }
+
+  try {
+    await retomarChats(env, supabase)
+  } catch (error) {
+    console.error('No se pudieron retomar los chats sin responder', error)
   }
 
   // Cada 15 minutos (una de cada quince vueltas) se compara todo con Smoobu,

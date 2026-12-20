@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
+import ChatDeLaPagina from "@/components/ChatDeLaPagina";
 import EstadoPago from "@/components/EstadoPago";
 
 export const metadata: Metadata = {
@@ -25,6 +26,7 @@ export default function Pago() {
           <EstadoPago />
         </Suspense>
       </div>
+      <ChatDeLaPagina />
     </main>
   );
 }

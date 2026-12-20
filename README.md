@@ -110,6 +110,32 @@ Está en `/panel`: devoluciones, próximas reservas, la plata que entra y sale, 
 
 Si el usuario ya existe, le pone una contraseña nueva. Para quitarle el acceso a alguien, se borra en Supabase → Authentication → Users.
 
+## Bot de los chats
+
+Los chats llegan a Chatwoot, la bandeja del equipo. Por ahora, solo los de la página; WhatsApp, Instagram y Facebook entran por el mismo camino cuando se conecten.
+
+1. El huésped escribe. Chatwoot avisa a la API (`/webhooks/chatwoot`).
+2. La API guarda el mensaje y lo deja en una cola de Cloudflare. De ahí lo toma el bot (`api/src/bot/`) y le pregunta a la IA, que consulta el calendario, da precios y prepara la reserva.
+3. El huésped ve un resumen y tiene que aceptarlo. Ahí se aparta la cabaña y recibe el enlace de Wompi.
+4. Cuando paga, la confirmación le llega al mismo chat.
+
+El resumen y el enlace de pago los escribe la API, no la IA. La IA tampoco puede apartar sin que el huésped haya visto el resumen, y el precio se vuelve a calcular antes de apartar.
+
+El bot le pasa el chat a una persona si el huésped lo pide, si quiere cancelar o cambiar fechas, si pregunta algo que no sabe o si algo falla. En Chatwoot el chat queda "Abierto", con una nota de lo que se habló, y el bot deja de responder. Para devolvérselo, se marca como "Pendiente".
+
+Lo que el bot sabe de las cabañas está en `api/src/bot/instrucciones.ts`. Para hablar con él sin Chatwoot: se prende la API (`npm run dev` en `api/`) y, en otra terminal, `node --env-file=.dev.vars pruebas/bot.ts`. Después de cambiar las instrucciones o el modelo, `pruebas/examen.ts` le hace 16 preguntas difíciles y dice cuáles contestó mal. Con `todos` al final, compara los modelos de `api/src/bot/modelo.ts`.
+
+La IA es [Workers AI](https://developers.cloudflare.com/workers-ai/), de la misma cuenta de Cloudflare, y no lleva llave. El plan gratis trae 10.000 neuronas al día, que se renuevan a las 7:00 p. m. Si se acaban, el bot se disculpa y le pasa el chat a una persona. El modelo se cambia en `api/src/bot/modelo.ts`.
+
+Para conectarlo:
+
+1. En Chatwoot, Ajustes → Bots → Agregar Bot. La URL es `https://cmarinadelrey-api.joxhe.workers.dev/webhooks/chatwoot?token=<WEBHOOK_TOKEN>`.
+2. El "Token de acceso" del bot va en `CHATWOOT_BOT_TOKEN` (`api/.dev.vars`). Antes de publicar por primera vez se crea la cola, desde `api/`: `npx cf queues create --queue-name cmarinadelrey-chats`. Después se publica la API.
+3. En Ajustes → Entradas → la de la página → Configuración del bot, se escoge el bot.
+4. En la pestaña Ajustes de esa misma entrada se apaga "Activar caja de recolección de correo electrónico": el bot ya pide el correo al reservar.
+
+Si el bot no contesta, `node --env-file=.dev.vars pruebas/chatwoot.ts` (desde `api/`) dice en qué paso se corta.
+
 ## Probar pagos
 
 Para probar pagos en local, abre la página en `http://lvh.me:3000` y no en `localhost:3000`. Wompi bloquea (error 403) los enlaces que regresan a `localhost`, y `lvh.me` es un dominio público que apunta a tu propio computador.

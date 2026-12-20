@@ -1,5 +1,6 @@
 import { Suspense } from "react";
 import CalendarioEnVivo from "@/components/CalendarioEnVivo";
+import ChatDeLaPagina from "@/components/ChatDeLaPagina";
 import Cotizador from "@/components/Cotizador";
 
 export default function Inicio() {
@@ -27,6 +28,7 @@ export default function Inicio() {
           <Cotizador />
         </Suspense>
       </div>
+      <ChatDeLaPagina />
     </main>
   );
 }

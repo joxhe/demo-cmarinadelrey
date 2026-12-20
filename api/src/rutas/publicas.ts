@@ -14,15 +14,13 @@ import {
 } from '../lib/giros.ts'
 import {
   aplicarPago,
-  apartarReserva,
   enlaceParaReserva,
-  normalizarTelefono,
+  reservarDirecta,
   resumenPublico,
   tiempoParaPagar,
 } from '../lib/reservas.ts'
-import { smoobuConfigurado } from '../lib/smoobu.ts'
-import { sigueLibreEnSmoobu } from '../lib/sincronizacion.ts'
 import { supabaseServidor } from '../lib/supabase.ts'
+import { datosHuesped, errorFechas, estadia, salidaDespuesDeLlegada } from '../lib/validacion.ts'
 import { consultarTransaccion, wompiConfigurado } from '../lib/wompi.ts'
 import { corsPagina, origenesPermitidos, primerError } from './comun.ts'
 
@@ -45,16 +43,6 @@ function urlDeRegreso(env: Env, origen: string | undefined): string {
   return `${pagina}/pago`
 }
 
-// Las fechas llegan como AAAA-MM-DD; comparadas como texto quedan en orden.
-const salidaDespuesDeLlegada = (d: { llegada: string; salida: string }) => d.salida > d.llegada
-const errorFechas = { message: 'La salida debe ser después de la llegada.', path: ['salida'] }
-
-const estadia = {
-  llegada: z.iso.date('Revisa la fecha de llegada.'),
-  salida: z.iso.date('Revisa la fecha de salida.'),
-  huespedes: z.number().int().min(1).max(6, 'Máximo 6 huéspedes por cabaña.'),
-}
-
 const cotizacion = z
   .object({
     ...estadia,
@@ -67,13 +55,7 @@ const reserva = z
   .object({
     ...estadia,
     cabanaId: z.number('Escoge una cabaña.').int().positive(),
-    nombre: z.string().trim().min(2, 'Escribe tu nombre.').max(120),
-    telefono: z
-      .string()
-      .trim()
-      .transform(normalizarTelefono)
-      .refine((t) => /^\+\d{10,15}$/.test(t), 'Revisa el número de celular.'),
-    correo: z.email('Revisa el correo.'),
+    ...datosHuesped,
     // Ley 1581 de 2012: sin autorización no se guardan los datos.
     aceptaDatos: z.literal(true, 'Para reservar tienes que autorizar el uso de tus datos.'),
     aceptaPolitica: z.literal(true, 'Para reservar tienes que aceptar la política de cancelación.'),
@@ -98,39 +80,11 @@ publicas.post(
     const supabase = supabaseServidor(c.env)
 
     // El precio se calcula otra vez aquí: nunca se usa el que manda la página.
-    // consultarEstadia también vence los apartados viejos, para que no estorben.
-    const consulta = await consultarEstadia(supabase, datos)
-    if ('error' in consulta) return c.json({ error: consulta.error }, consulta.status)
-    const { estadia: precio } = consulta
-    const ocupada = { error: 'Esa cabaña se acaba de ocupar en esas fechas. Escoge otra.' }
-    if (precio.cabanasLibres.length === 0) return c.json(ocupada, 409)
+    const r = await reservarDirecta(c.env, supabase, { ...datos, canal: 'web' })
+    if ('error' in r) return c.json({ error: r.error }, r.status)
 
-    // Por si entró una reserva de otro canal que Smoobu todavía no ha avisado.
-    // Si Smoobu no contesta, se sigue con lo que dice nuestra base de datos.
-    if (smoobuConfigurado(c.env)) {
-      const libre = await sigueLibreEnSmoobu(c.env, supabase, datos).catch((error: unknown) => {
-        console.error('No se pudo revisar la disponibilidad en Smoobu', error)
-        return true
-      })
-      if (!libre) return c.json(ocupada, 409)
-    }
-
-    const apartada = await apartarReserva(supabase, {
-      cabanaId: datos.cabanaId,
-      llegada: datos.llegada,
-      salida: datos.salida,
-      huespedes: datos.huespedes,
-      total: precio.total,
-      anticipo: precio.anticipo,
-      nombre: datos.nombre,
-      telefono: datos.telefono,
-      correo: datos.correo,
-      politica: { ...POLITICA, texto: textoPolitica(POLITICA, precio.anticipo) },
-    })
-    if (!apartada) return c.json(ocupada, 409)
-
-    const urlPago = await enlaceParaReserva(c.env, apartada, urlDeRegreso(c.env, c.req.header('Origin')))
-    return c.json({ reserva: resumenPublico(apartada), urlPago }, 201)
+    const urlPago = await enlaceParaReserva(c.env, r.reserva, urlDeRegreso(c.env, c.req.header('Origin')))
+    return c.json({ reserva: resumenPublico(r.reserva), urlPago }, 201)
   },
 )
 

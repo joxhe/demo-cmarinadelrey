@@ -1,10 +1,12 @@
-// Reservas directas (las de la página y, más adelante, las del bot):
-// se apartan, se pagan con Wompi y se confirman.
+// Reservas directas (las de la página y las del bot): se apartan, se pagan con
+// Wompi y se confirman.
 
+import { avisarPago } from '../bot/avisos.ts'
 import { anotarDevolucionCompleta } from './cancelaciones.ts'
-import type { Politica } from './devoluciones.ts'
+import { POLITICA, textoPolitica, type Politica } from './devoluciones.ts'
+import { consultarEstadia } from './estadias.ts'
 import { smoobuConfigurado } from './smoobu.ts'
-import { subirReserva } from './sincronizacion.ts'
+import { sigueLibreEnSmoobu, subirReserva } from './sincronizacion.ts'
 import { CRUCE_DE_RESERVAS, type ClienteSupabase } from './supabase.ts'
 import { enlaceDePago, type Transaccion } from './wompi.ts'
 
@@ -18,7 +20,7 @@ export const MINUTOS_APARTADO = 15
 /** Lo que se lee de una reserva para pagarla o mostrarla. */
 const CAMPOS = `
   id, codigo, estado, llegada, salida, huespedes, total, anticipo, apartada_hasta,
-  wompi_transaccion,
+  wompi_transaccion, conversacion_id,
   cabanas ( nombre ),
   contactos ( nombre, correo, telefono )
 `
@@ -36,6 +38,8 @@ export type Reserva = {
   anticipo: number
   apartada_hasta: string | null
   wompi_transaccion: string | null
+  /** El chat donde se hizo. Null si se hizo en la página. */
+  conversacion_id: string | null
   cabanas: { nombre: string } | null
   contactos: { nombre: string | null; correo: string | null; telefono: string | null } | null
 }
@@ -77,16 +81,24 @@ export function normalizarTelefono(texto: string): string {
 // Apartar
 // ---------------------------------------------------------------------------
 
-export type NuevaReserva = {
+export type Canal = 'web' | 'whatsapp' | 'instagram' | 'facebook'
+
+/** Lo que dice el huésped. Ya tiene que haber aceptado la política y el uso de sus datos. */
+export type DatosReserva = {
   cabanaId: number
   llegada: string
   salida: string
   huespedes: number
-  total: number
-  anticipo: number
   nombre: string
   telefono: string
   correo: string
+  canal: Canal
+  conversacionId?: string | null
+}
+
+type NuevaReserva = DatosReserva & {
+  total: number
+  anticipo: number
   /** La política de cancelación que aceptó, con el texto que leyó. */
   politica: Politica & { texto: string[] }
 }
@@ -95,7 +107,7 @@ export type NuevaReserva = {
  * Guarda el contacto y aparta la cabaña por MINUTOS_APARTADO minutos.
  * Devuelve null si otra reserva ganó esas noches un instante antes.
  */
-export async function apartarReserva(
+async function apartarReserva(
   supabase: ClienteSupabase,
   r: NuevaReserva,
 ): Promise<Reserva | null> {
@@ -109,7 +121,7 @@ export async function apartarReserva(
         nombre: r.nombre,
         telefono: r.telefono,
         correo: r.correo,
-        canal: 'web',
+        canal: r.canal,
         acepta_datos: true,
         acepta_datos_en: ahora.toISOString(),
       },
@@ -135,6 +147,7 @@ export async function apartarReserva(
       codigo: nuevoCodigo(),
       politica: r.politica,
       politica_aceptada_en: ahora.toISOString(),
+      conversacion_id: r.conversacionId ?? null,
     })
     .select(CAMPOS)
     .single()
@@ -142,6 +155,62 @@ export async function apartarReserva(
   if (insercion.error?.code === CRUCE_DE_RESERVAS) return null
   if (insercion.error) throw new Error(`No se pudo apartar: ${insercion.error.message}`)
   return insercion.data as unknown as Reserva
+}
+
+const OCUPADA = 'Esa cabaña se acaba de ocupar en esas fechas. Escoge otra.'
+
+/**
+ * Revisa el precio y la disponibilidad, y aparta la cabaña. El precio se calcula
+ * aquí: si quien llama ya le mostró un total al huésped, lo manda en
+ * `totalMostrado` y, si cambió, no se aparta.
+ */
+export async function reservarDirecta(
+  env: Env,
+  supabase: ClienteSupabase,
+  datos: DatosReserva,
+  totalMostrado?: number,
+): Promise<{ reserva: Reserva } | { error: string; status: 400 | 409 | 500 }> {
+  // consultarEstadia también vence los apartados viejos, para que no estorben.
+  const consulta = await consultarEstadia(supabase, datos)
+  if ('error' in consulta) return consulta
+  const { estadia: precio } = consulta
+  if (precio.cabanasLibres.length === 0) return { error: OCUPADA, status: 409 }
+  if (totalMostrado !== undefined && totalMostrado !== precio.total) {
+    return { error: 'El precio de esas fechas cambió. Hay que cotizar otra vez.', status: 409 }
+  }
+
+  // Por si entró una reserva de otro canal que Smoobu todavía no ha avisado.
+  // Si Smoobu no contesta, se sigue con lo que dice nuestra base de datos.
+  if (smoobuConfigurado(env)) {
+    const libre = await sigueLibreEnSmoobu(env, supabase, datos).catch((error: unknown) => {
+      console.error('No se pudo revisar la disponibilidad en Smoobu', error)
+      return true
+    })
+    if (!libre) return { error: OCUPADA, status: 409 }
+  }
+
+  const reserva = await apartarReserva(supabase, {
+    ...datos,
+    total: precio.total,
+    anticipo: precio.anticipo,
+    politica: { ...POLITICA, texto: textoPolitica(POLITICA, precio.anticipo) },
+  })
+  return reserva ? { reserva } : { error: OCUPADA, status: 409 }
+}
+
+/** Las reservas que se hicieron en un chat, de la más nueva a la más vieja. */
+export async function reservasDelChat(
+  supabase: ClienteSupabase,
+  conversacionId: string,
+): Promise<Reserva[]> {
+  const { data, error } = await supabase
+    .from('reservas')
+    .select(CAMPOS)
+    .eq('conversacion_id', conversacionId)
+    .order('creada_en', { ascending: false })
+    .limit(5)
+  if (error) throw new Error(`No se pudieron leer las reservas del chat: ${error.message}`)
+  return data as unknown as Reserva[]
 }
 
 // ---------------------------------------------------------------------------
@@ -256,7 +325,9 @@ export async function aplicarPago(
       console.error(`No se pudo subir ${reserva.codigo} a Smoobu. Se intentará más tarde.`, error)
     }
   }
-  return { reserva: data as unknown as Reserva, problema }
+  const confirmada = data as unknown as Reserva
+  await avisarPago(env, supabase, confirmada)
+  return { reserva: confirmada, problema }
 }
 
 /** Lo que puede ver el huésped de su reserva (sin datos de contacto). */

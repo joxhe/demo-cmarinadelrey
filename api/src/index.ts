@@ -1,5 +1,6 @@
 import { Hono } from 'hono'
 import { HTTPException } from 'hono/http-exception'
+import { atenderCola } from './bot/atender.ts'
 import { panel } from './rutas/panel.ts'
 import { publicas } from './rutas/publicas.ts'
 import { webhooks } from './rutas/webhooks.ts'
@@ -28,4 +29,5 @@ app.onError((error, c) => {
 export default {
   fetch: app.fetch,
   scheduled: tareasProgramadas,
-} satisfies ExportedHandler<Env>
+  queue: atenderCola,
+} satisfies ExportedHandler<Env, string>
