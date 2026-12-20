@@ -1,5 +1,5 @@
 // Cancelar reservas directas pagadas y anotar lo que hay que devolver.
-// Lo usará el panel del anfitrión y, más adelante, el bot.
+// Lo usa el panel del anfitrión y, más adelante, el bot.
 
 import {
   calcularDevolucion,
@@ -65,12 +65,16 @@ export async function revisarCancelacion(
   }
 }
 
-/** Cancela la reserva, libera las noches aquí y en Smoobu, y deja anotada la devolución. */
+/**
+ * Cancela la reserva, libera las noches aquí y en Smoobu, y deja anotada la
+ * devolución. `usuario` es quien la canceló en el panel, para el historial.
+ */
 export async function cancelarReservaPagada(
   env: Env,
   supabase: ClienteSupabase,
   codigo: string,
   por: QuienCancela,
+  usuario: string,
 ): Promise<Revision> {
   const revision = await revisarCancelacion(supabase, codigo, por)
   if ('error' in revision) return revision
@@ -84,6 +88,7 @@ export async function cancelarReservaPagada(
     p_valor: devolucion.valor,
     p_motivo: devolucion.motivo,
     p_limite: devolucion.limite,
+    p_usuario: usuario,
   })
   if (error) throw new Error(`No se pudo cancelar ${codigo}: ${error.message}`)
   if (!cancelada) return { error: `La reserva ${codigo} ya estaba cancelada.` }

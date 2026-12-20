@@ -3,7 +3,14 @@ import { Hono } from 'hono'
 import type { MiddlewareHandler } from 'hono'
 import { z } from 'zod'
 import { cancelarReservaPagada, revisarCancelacion } from '../lib/cancelaciones.ts'
-import { aprobarDevolucion, marcarHechaAMano, revisarGiros, type QuienAprueba } from '../lib/giros.ts'
+import {
+  aprobarDevolucion,
+  marcarHechaAMano,
+  marcarResuelta,
+  revisarGiros,
+  volverAMandar,
+  type QuienAprueba,
+} from '../lib/giros.ts'
 import { resumenDelPanel } from '../lib/panel.ts'
 import { supabaseServidor } from '../lib/supabase.ts'
 import { corsPagina, primerError } from './comun.ts'
@@ -82,7 +89,7 @@ panel.post(
     if (antes.devolucion.valor !== valor) {
       return c.json({ error: 'El valor de la devolución cambió. Revísalo otra vez.' }, 409)
     }
-    const r = await cancelarReservaPagada(c.env, supabase, codigo, por)
+    const r = await cancelarReservaPagada(c.env, supabase, codigo, por, c.get('quien').nombre)
     return 'error' in r ? c.json({ error: r.error }, 409) : c.json({ ok: true })
   },
 )
@@ -123,6 +130,51 @@ panel.post(
     const r = await marcarHechaAMano(supabaseServidor(c.env), {
       id: c.req.valid('param').id,
       comprobante: c.req.valid('json').comprobante,
+      quien: c.get('quien'),
+    })
+    return 'error' in r ? c.json({ error: r.error }, 409) : c.json(r)
+  },
+)
+
+// Las dos salidas cuando el huésped dice que no le llegó. `confirmaEn` es la hora
+// de la respuesta que vio quien está en el panel.
+const confirmaEn = z.iso.datetime({ offset: true, error: 'Recarga el panel e intenta otra vez.' })
+
+panel.post(
+  '/devoluciones/:id/reabrir',
+  zValidator('param', id, (r, c) => {
+    if (!r.success) return c.json({ error: primerError(r.error) }, 400)
+  }),
+  zValidator('json', z.object({ confirmaEn }), (r, c) => {
+    if (!r.success) return c.json({ error: primerError(r.error) }, 400)
+  }),
+  async (c) => {
+    const r = await volverAMandar(supabaseServidor(c.env), {
+      id: c.req.valid('param').id,
+      confirmaEn: c.req.valid('json').confirmaEn,
+      quien: c.get('quien'),
+    })
+    return 'error' in r ? c.json({ error: r.error }, 409) : c.json(r)
+  },
+)
+
+const resolucion = z.object({
+  confirmaEn,
+  nota: z.string().trim().min(4, 'Escribe cómo se resolvió.').max(200),
+})
+
+panel.post(
+  '/devoluciones/:id/resolver',
+  zValidator('param', id, (r, c) => {
+    if (!r.success) return c.json({ error: primerError(r.error) }, 400)
+  }),
+  zValidator('json', resolucion, (r, c) => {
+    if (!r.success) return c.json({ error: primerError(r.error) }, 400)
+  }),
+  async (c) => {
+    const r = await marcarResuelta(supabaseServidor(c.env), {
+      id: c.req.valid('param').id,
+      ...c.req.valid('json'),
       quien: c.get('quien'),
     })
     return 'error' in r ? c.json({ error: r.error }, 409) : c.json(r)

@@ -90,6 +90,9 @@ También se puede cancelar sin el panel, desde `api/`: `node --env-file=.dev.var
 3. Cuando el banco confirma, queda `hecha` con su comprobante. Si la rechaza, vuelve a `pendiente` y el huésped tiene que dar otra cuenta.
 4. Si la transferencia se hizo por fuera, se marca a mano con el número del comprobante. Eso no lo verifica nadie.
 5. El huésped dice en su página si le llegó. Si dice que no, o si un giro lleva más de 24 horas en camino, sale una alerta en el panel.
+6. Si el huésped dijo que no, la alerta se cierra de tres formas: él confirma que ya le llegó, alguien la marca como resuelta y explica cómo lo supo, o, si el banco regresó la plata, se vuelve a mandar. En ese último caso queda `pendiente` y el huésped da la cuenta otra vez.
+
+Cada paso queda en `devoluciones_historial`: qué pasó, quién lo hizo, cuándo y a qué cuenta. La llena un trigger de la base y la API no puede editarla ni borrarla. En el panel se ve en "Historial".
 
 **Los giros son simulados** (`mandarGiro` y `consultarGiro` en `api/src/lib/giros.ts`): no se mueve plata, y "llegan" a los 20 segundos. Su referencia empieza por `SIM-` y el panel los marca como "Giro simulado". Para mandarlos de verdad, el anfitrión tiene que activar [Pagos a terceros](https://docs.wompi.co/docs/colombia/introduccion-pagos-a-terceros/) en Wompi. Con llaves de producción (`prv_prod_`) la API no simula: solo deja marcar a mano.
 

@@ -26,6 +26,8 @@ type Estado = {
   simulada: boolean;
   /** Lo que ya nos dijo el huésped: si le llegó o no. */
   confirma: "llego" | "no_llego" | null;
+  /** Dijo que no le llegó, pero el anfitrión revisó y sí figura entregada. */
+  resuelta: boolean;
   bancos: { codigo: string; nombre: string }[];
 };
 
@@ -73,7 +75,8 @@ export default function EstadoDevolucion() {
   if (error) return <Tarjeta titulo="No pudimos abrir tu devolución">{error}</Tarjeta>;
   if (!devolucion) return <Tarjeta titulo="Buscando tu devolución…" />;
 
-  const { codigo, estado, valor, limite, hechaEn, cuenta, problema, simulada, confirma, bancos } = devolucion;
+  const { codigo, estado, valor, limite, hechaEn, cuenta, problema, simulada, confirma, resuelta, bancos } =
+    devolucion;
   const monto = pesos.format(valor);
 
   if (estado === "hecha") {
@@ -84,7 +87,12 @@ export default function EstadoDevolucion() {
         {hechaEn ? "te" : "Te"} mandamos {monto}
         {cuenta && ` a tu cuenta ${cuenta}`}. Es la devolución de tu reserva {codigo}.
         {simulada && <EsDePrueba />}
-        <Confirmar enlace={enlace} confirma={confirma} alResponder={() => setVuelta((v) => v + 1)} />
+        <Confirmar
+          enlace={enlace}
+          confirma={confirma}
+          resuelta={resuelta}
+          alResponder={() => setVuelta((v) => v + 1)}
+        />
       </Tarjeta>
     );
   }
@@ -145,10 +153,12 @@ function EsDePrueba() {
 function Confirmar({
   enlace,
   confirma,
+  resuelta,
   alResponder,
 }: {
   enlace: string;
   confirma: Estado["confirma"];
+  resuelta: boolean;
   alResponder: () => void;
 }) {
   const [enviando, setEnviando] = useState(false);
@@ -179,9 +189,11 @@ function Confirmar({
       ) : (
         <>
           <p className="font-medium text-slate-900">
-            {confirma === "no_llego"
-              ? "Ya le avisamos a las cabañas que no te ha llegado. Te van a escribir. Si te llega antes, cuéntanos."
-              : "¿Te llegó la plata?"}
+            {confirma === null
+              ? "¿Te llegó la plata?"
+              : resuelta
+                ? "Las cabañas revisaron y la plata figura como entregada. Si todavía no la ves, escríbeles por WhatsApp."
+                : "Ya le avisamos a las cabañas que no te ha llegado. Te van a escribir. Si te llega antes, cuéntanos."}
           </p>
           <div className="mt-3 flex flex-wrap gap-2">
             <Boton disabled={enviando} onClick={() => void responder(true)}>

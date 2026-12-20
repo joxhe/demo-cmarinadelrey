@@ -12,6 +12,7 @@ import {
   type Resumen,
 } from "./api";
 import Cancelar from "./Cancelar";
+import Historial from "./Historial";
 import { Boton, BotonEnlace, Campo, MensajeError, Vacio } from "./piezas";
 
 const MOTIVOS: Record<Devolucion["motivo"], string> = {
@@ -55,7 +56,7 @@ export default function Devoluciones({ resumen, alCambiar }: { resumen: Resumen;
         <section className="space-y-3">
           <h2 className="text-lg font-semibold text-slate-900">Por revisar</h2>
           {alertas.map((d) => (
-            <Alerta key={d.id} d={d} />
+            <Alerta key={d.id} d={d} alCambiar={alCambiar} />
           ))}
         </section>
       )}
@@ -86,6 +87,7 @@ export default function Devoluciones({ resumen, alCambiar }: { resumen: Resumen;
                   ? "Simulando la respuesta del banco…"
                   : `Esperando que ${d.destino?.nombreBanco ?? "el banco"} lo confirme…`}
               </p>
+              <Historial d={d} />
             </div>
           ))}
         </section>
@@ -116,24 +118,30 @@ export default function Devoluciones({ resumen, alCambiar }: { resumen: Resumen;
   );
 }
 
-function Pendiente({ d, resumen, alCambiar }: { d: Devolucion; resumen: Resumen; alCambiar: () => void }) {
-  const [paso, setPaso] = useState<"ver" | "confirmar" | "por_fuera">("ver");
+/** Manda un cambio de la devolución a la API y vuelve a cargar el panel. Si falla, llama a `alFallar`. */
+function useCambio(id: string, alCambiar: () => void, alFallar: () => void) {
   const [enviando, setEnviando] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const cuenta = d.destino;
 
   async function mandar(ruta: string, cuerpo: object) {
     setEnviando(true);
     setError(null);
     try {
-      await llamar(`/devoluciones/${d.id}/${ruta}`, cuerpo);
+      await llamar(`/devoluciones/${id}/${ruta}`, cuerpo);
     } catch (fallo) {
       setError(mensajeDe(fallo));
-      setPaso("ver");
+      alFallar();
     }
     setEnviando(false);
     alCambiar();
   }
+  return { enviando, error, mandar };
+}
+
+function Pendiente({ d, resumen, alCambiar }: { d: Devolucion; resumen: Resumen; alCambiar: () => void }) {
+  const [paso, setPaso] = useState<"ver" | "confirmar" | "por_fuera">("ver");
+  const { enviando, error, mandar } = useCambio(d.id, alCambiar, () => setPaso("ver"));
+  const cuenta = d.destino;
 
   function guardarComprobante(evento: FormEvent<HTMLFormElement>) {
     evento.preventDefault();
@@ -218,6 +226,7 @@ function Pendiente({ d, resumen, alCambiar }: { d: Devolucion; resumen: Resumen;
           </Boton>
         </div>
       )}
+      <Historial d={d} />
     </article>
   );
 }
@@ -228,7 +237,9 @@ function PedirCuenta({ d }: { d: Devolucion }) {
   const enlace = `${window.location.origin}/devolucion?e=${d.enlace}`;
   const whatsApp = enlaceWhatsApp(
     d.telefono,
-    `Hola, ${primerNombre(d.huesped)}. Te vamos a devolver ${pesos.format(d.valor)} de tu reserva ${d.codigo}. Dinos aquí a qué cuenta: ${enlace}`,
+    d.ultimoError
+      ? `Hola, ${primerNombre(d.huesped)}. No pudimos entregarte los ${pesos.format(d.valor)} de tu reserva ${d.codigo} en la cuenta que nos diste. Dinos aquí a qué cuenta los mandamos: ${enlace}`
+      : `Hola, ${primerNombre(d.huesped)}. Te vamos a devolver ${pesos.format(d.valor)} de tu reserva ${d.codigo}. Dinos aquí a qué cuenta: ${enlace}`,
   );
 
   return (
@@ -257,8 +268,16 @@ function GiroSimulado() {
 }
 
 /** El huésped dice que no le llegó, o el banco no ha respondido en 24 horas. */
-function Alerta({ d }: { d: Devolucion }) {
+function Alerta({ d, alCambiar }: { d: Devolucion; alCambiar: () => void }) {
+  const [paso, setPaso] = useState<"ver" | "volver_a_mandar" | "resolver">("ver");
+  const { enviando, error, mandar } = useCambio(d.id, alCambiar, () => setPaso("ver"));
   const noLlego = d.confirma === "no_llego";
+
+  function resolver(evento: FormEvent<HTMLFormElement>) {
+    evento.preventDefault();
+    const nota = new FormData(evento.currentTarget).get("nota");
+    void mandar("resolver", { confirmaEn: d.confirmaEn, nota });
+  }
   const whatsApp = enlaceWhatsApp(
     d.telefono,
     `Hola, ${primerNombre(d.huesped)}. Estamos revisando la devolución de ${pesos.format(d.valor)} de tu reserva ${d.codigo}. Te escribimos apenas tengamos respuesta del banco.`,
@@ -280,13 +299,67 @@ function Alerta({ d }: { d: Devolucion }) {
         {d.simulada
           ? "Como es un giro simulado, no hay nada que buscar en el banco."
           : `Búscala en ${d.referencia ? "Wompi" : "tu banco"} con el número ${d.referencia ?? d.comprobante}.`}
-        {noLlego && " Esta alerta se quita cuando el huésped confirme que le llegó."}
+        {noLlego &&
+          " Si el banco regresó la plata, vuelve a mandarla. Si sí le llegó, márcala como resuelta."}
       </p>
-      {whatsApp && (
+      {error && (
         <div className="mt-3">
-          <BotonEnlace href={whatsApp}>Escribirle al huésped</BotonEnlace>
+          <MensajeError>{error}</MensajeError>
         </div>
       )}
+
+      {paso === "volver_a_mandar" ? (
+        <div className="mt-4 space-y-3">
+          <p>
+            <strong className="font-semibold">
+              ¿Ya viste los {pesos.format(d.valor)} de vuelta en tu cuenta?
+            </strong>{" "}
+            Si no han vuelto, el huésped podría recibir la plata dos veces. Al seguir, el huésped tiene que
+            dar la cuenta otra vez y tú apruebas el giro nuevo.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Boton disabled={enviando} onClick={() => void mandar("reabrir", { confirmaEn: d.confirmaEn })}>
+              {enviando ? "Guardando…" : "Sí, la plata volvió"}
+            </Boton>
+            <Boton estilo="secundario" disabled={enviando} onClick={() => setPaso("ver")}>
+              Cancelar
+            </Boton>
+          </div>
+        </div>
+      ) : paso === "resolver" ? (
+        <form onSubmit={resolver} className="mt-4 space-y-3">
+          <Campo
+            etiqueta="¿Cómo supiste que sí le llegó?"
+            name="nota"
+            placeholder="Me mandó el pantallazo de Nequi"
+            required
+            minLength={4}
+            maxLength={200}
+          />
+          <div className="flex flex-wrap gap-2">
+            <Boton type="submit" disabled={enviando}>
+              {enviando ? "Guardando…" : "Marcar como resuelta"}
+            </Boton>
+            <Boton estilo="secundario" disabled={enviando} onClick={() => setPaso("ver")}>
+              Cancelar
+            </Boton>
+          </div>
+        </form>
+      ) : (
+        <div className="mt-3 flex flex-wrap gap-2">
+          {noLlego && d.puedoAprobar && (
+            <>
+              <Boton onClick={() => setPaso("volver_a_mandar")}>Volver a mandarla</Boton>
+              <Boton estilo="secundario" onClick={() => setPaso("resolver")}>
+                Ya quedó resuelta
+              </Boton>
+            </>
+          )}
+          {whatsApp && <BotonEnlace href={whatsApp}>Escribirle al huésped</BotonEnlace>}
+        </div>
+      )}
+      {noLlego && !d.puedoAprobar && <p className="mt-3">Pasa de tu tope. La tiene que cerrar el dueño.</p>}
+      <Historial d={d} />
     </article>
   );
 }
@@ -297,8 +370,8 @@ function Hecha({ d }: { d: Devolucion }) {
     `Hola, ${primerNombre(d.huesped)}. Ya te devolvimos ${pesos.format(d.valor)} de tu reserva ${d.codigo}. Comprobante: ${d.comprobante}. Confírmanos aquí si te llegó: ${window.location.origin}/devolucion?e=${d.enlace}`,
   );
   return (
-    <li className="flex flex-wrap items-center justify-between gap-3 py-4 text-sm">
-      <div>
+    <li className="flex flex-wrap items-start justify-between gap-3 py-4 text-sm">
+      <div className="min-w-0">
         <p className="font-medium text-slate-900">
           {pesos.format(d.valor)} para {d.huesped} ({d.codigo}) {d.simulada && <GiroSimulado />}
         </p>
@@ -307,8 +380,13 @@ function Hecha({ d }: { d: Devolucion }) {
           {d.comprobante}
         </p>
         <p className={d.confirma === "llego" ? "font-medium text-emerald-700" : "text-slate-500"}>
-          {d.confirma === "llego" ? "El huésped confirmó que le llegó" : "El huésped no ha confirmado"}
+          {d.confirma === "llego"
+            ? "El huésped confirmó que le llegó"
+            : d.resueltaEn
+              ? `El huésped dijo que no le llegó. ${d.resueltaPor} la dio por resuelta: ${d.resueltaNota}`
+              : "El huésped no ha confirmado"}
         </p>
+        <Historial d={d} />
       </div>
       {aviso && d.confirma !== "llego" && <BotonEnlace href={aviso}>Avisarle al huésped</BotonEnlace>}
     </li>

@@ -113,7 +113,7 @@ async function consultarGiro(_env: Env, giro: Giro & { mandadoEn: Date }): Promi
 // ---------------------------------------------------------------------------
 
 type Resultado = { ok: true } | { error: string }
-const YA_CAMBIO: Resultado = {
+const YA_CAMBIO = {
   error: 'Esta devolución cambió hace un momento. Revísala otra vez antes de seguir.',
 }
 
@@ -218,17 +218,97 @@ export async function confirmarLlegada(
   return data.length ? { ok: true } : { error: 'Ya teníamos tu respuesta. Recarga la página para verla.' }
 }
 
+/** Lee la devolución, si quien la va a cambiar tiene permiso para ese valor. */
+async function leerSiPuede(
+  supabase: ClienteSupabase,
+  id: string,
+  quien: QuienAprueba,
+): Promise<{ destino: Destino | null } | { error: string }> {
+  const { data, error } = await supabase
+    .from('devoluciones')
+    .select('valor, destino')
+    .eq('id', id)
+    .maybeSingle()
+  if (error) throw new Error(`No se pudo leer la devolución ${id}: ${error.message}`)
+  if (!data) return YA_CAMBIO
+  if (!puedeAprobar(quien, data.valor as number)) {
+    return { error: 'Esta devolución pasa de tu tope. La tiene que hacer el dueño.' }
+  }
+  return { destino: data.destino as Destino | null }
+}
+
+/**
+ * El huésped dijo que no le llegó y el banco devolvió la plata: la devolución
+ * queda pendiente otra vez. El huésped tiene que volver a dar la cuenta, porque
+ * con la anterior no funcionó; la de antes queda en el historial.
+ *
+ * Solo se puede si el huésped ya dijo que no le llegó. `confirmaEn` es la hora de
+ * esa respuesta: así, una pestaña vieja no reabre un giro que se mandó después.
+ */
+export async function volverAMandar(
+  supabase: ClienteSupabase,
+  d: { id: string; confirmaEn: string; quien: QuienAprueba },
+): Promise<Resultado> {
+  const leida = await leerSiPuede(supabase, d.id, d.quien)
+  if ('error' in leida) return leida
+  const cuenta = leida.destino ? ` a ${cuentaCorta(leida.destino)}` : ''
+  const { data, error } = await supabase
+    .from('devoluciones')
+    .update({
+      estado: 'pendiente',
+      reabierta_por: d.quien.nombre,
+      aprobada_por: null,
+      aprobada_en: null,
+      hecha_en: null,
+      comprobante: null,
+      pago_id: null,
+      destino: null,
+      destino_en: null,
+      huesped_confirma: null,
+      huesped_confirma_en: null,
+      ultimo_error: `El banco devolvió la plata que se mandó${cuenta}.`,
+    })
+    .eq('id', d.id)
+    .eq('estado', 'hecha')
+    .eq('huesped_confirma', 'no_llego')
+    .eq('huesped_confirma_en', d.confirmaEn)
+    .is('resuelta_en', null)
+    .select('id')
+  if (error) throw new Error(`No se pudo reabrir la devolución ${d.id}: ${error.message}`)
+  return data.length ? { ok: true } : YA_CAMBIO
+}
+
+/** El huésped dijo que no le llegó, pero se revisó y sí le llegó. Hay que decir cómo se supo. */
+export async function marcarResuelta(
+  supabase: ClienteSupabase,
+  d: { id: string; confirmaEn: string; nota: string; quien: QuienAprueba },
+): Promise<Resultado> {
+  const leida = await leerSiPuede(supabase, d.id, d.quien)
+  if ('error' in leida) return leida
+  const { data, error } = await supabase
+    .from('devoluciones')
+    .update({
+      resuelta_por: d.quien.nombre,
+      resuelta_en: new Date().toISOString(),
+      resuelta_nota: d.nota,
+    })
+    .eq('id', d.id)
+    .eq('estado', 'hecha')
+    .eq('huesped_confirma', 'no_llego')
+    .eq('huesped_confirma_en', d.confirmaEn)
+    .is('resuelta_en', null)
+    .select('id')
+  if (error) throw new Error(`No se pudo cerrar la devolución ${d.id}: ${error.message}`)
+  return data.length ? { ok: true } : YA_CAMBIO
+}
+
 /** Para cuando la transferencia se hizo por fuera. Sin comprobante no se marca. */
 export async function marcarHechaAMano(
   supabase: ClienteSupabase,
   d: { id: string; comprobante: string; quien: QuienAprueba },
 ): Promise<Resultado> {
-  const leida = await supabase.from('devoluciones').select('valor').eq('id', d.id).maybeSingle()
-  if (leida.error) throw new Error(`No se pudo leer la devolución ${d.id}: ${leida.error.message}`)
-  if (!leida.data) return YA_CAMBIO
-  if (!puedeAprobar(d.quien, leida.data.valor as number)) {
-    return { error: 'Esta devolución pasa de tu tope. La tiene que hacer el dueño.' }
-  }
+  const leida = await leerSiPuede(supabase, d.id, d.quien)
+  if ('error' in leida) return leida
   const ahora = new Date().toISOString()
   const { data, error } = await supabase
     .from('devoluciones')

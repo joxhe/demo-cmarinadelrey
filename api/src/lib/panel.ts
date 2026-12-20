@@ -3,6 +3,7 @@
 
 import { hoyEnColombia } from './fechas.ts'
 import {
+  cuentaCorta,
   esSimulado,
   girosDisponibles,
   girosSimulados,
@@ -35,6 +36,24 @@ type FilaReserva = Persona & {
   huesped: string | null
   pagada_en: string | null
 }
+type FilaHistorial = {
+  id: number
+  paso:
+    | 'cuenta'
+    | 'aprobada'
+    | 'rechazada'
+    | 'hecha'
+    | 'hecha_a_mano'
+    | 'no_llego'
+    | 'llego'
+    | 'reabierta'
+    | 'resuelta'
+  quien: string | null
+  referencia: string | null
+  detalle: string | null
+  destino: Destino | null
+  creado_en: string
+}
 type FilaDevolucion = {
   id: string
   enlace: string
@@ -55,8 +74,14 @@ type FilaDevolucion = {
   pago_id: string | null
   huesped_confirma: 'llego' | 'no_llego' | null
   huesped_confirma_en: string | null
+  resuelta_por: string | null
+  resuelta_en: string | null
+  resuelta_nota: string | null
   creada_en: string
-  reservas: (Persona & { codigo: string; llegada: string; salida: string }) | null
+  reservas:
+    | (Persona & { codigo: string; llegada: string; salida: string; cancelada_usuario: string | null })
+    | null
+  devoluciones_historial: FilaHistorial[]
 }
 
 type Movimiento = {
@@ -105,8 +130,9 @@ export async function resumenDelPanel(env: Env, supabase: ClienteSupabase, quien
       .select(
         `id, enlace, estado, motivo, pagado, porcentaje, comision, valor, limite, destino, destino_en,
          aprobada_por, aprobada_en, hecha_en, comprobante, ultimo_error, creada_en, pago_id,
-         huesped_confirma, huesped_confirma_en,
-         reservas ( codigo, llegada, salida, ${PERSONA} )`,
+         huesped_confirma, huesped_confirma_en, resuelta_por, resuelta_en, resuelta_nota,
+         reservas ( codigo, llegada, salida, cancelada_usuario, ${PERSONA} ),
+         devoluciones_historial ( id, paso, quien, referencia, detalle, destino, creado_en )`,
       )
       .order('limite'),
     supabase
@@ -122,6 +148,7 @@ export async function resumenDelPanel(env: Env, supabase: ClienteSupabase, quien
   }
 
   const filas = devoluciones.data as unknown as FilaDevolucion[]
+  for (const d of filas) d.devoluciones_historial.sort((a, b) => a.id - b.id)
   const movimientos = armarMovimientos(pagadas.data as unknown as FilaReserva[], filas)
   return {
     usuario: { nombre: quien.nombre, rol: quien.rol, tope: quien.tope_devolucion },
@@ -177,6 +204,10 @@ const verDevolucion = (d: FilaDevolucion, quien: QuienAprueba) => ({
     Date.now() - Date.parse(d.aprobada_en) > HORAS_EN_CAMINO * 3_600_000,
   confirma: d.huesped_confirma,
   confirmaEn: d.huesped_confirma_en,
+  resueltaPor: d.resuelta_por,
+  resueltaEn: d.resuelta_en,
+  resueltaNota: d.resuelta_nota,
+  historial: verHistorial(d),
   ultimoError: d.ultimo_error,
   puedoAprobar: puedeAprobar(quien, d.valor),
   codigo: d.reservas?.codigo ?? null,
@@ -186,6 +217,31 @@ const verDevolucion = (d: FilaDevolucion, quien: QuienAprueba) => ({
   llegada: d.reservas?.llegada ?? null,
   salida: d.reservas?.salida ?? null,
 })
+
+/** Todo lo que ha pasado con la devolución, de lo más viejo a lo más nuevo. */
+const verHistorial = (d: FilaDevolucion) => [
+  {
+    paso: 'anotada' as const,
+    quien: d.reservas?.cancelada_usuario ?? null,
+    referencia: null,
+    detalle: null,
+    cuenta: null,
+    fecha: d.creada_en,
+  },
+  ...d.devoluciones_historial.map((h) => ({
+    paso: h.paso,
+    quien: h.quien,
+    referencia: h.referencia,
+    detalle: h.detalle,
+    // Completa solo cuando el huésped la dio; en los demás pasos basta para reconocerla.
+    cuenta:
+      h.destino &&
+      (h.paso === 'cuenta'
+        ? `${nombreBanco(h.destino.banco)} ${h.destino.cuenta}, de ${h.destino.titular} (${h.destino.tipoDocumento} ${h.destino.documento})`
+        : cuentaCorta(h.destino)),
+    fecha: h.creado_en,
+  })),
+]
 
 /** Toda la plata que entró por la página y la que salió en devoluciones, de lo más nuevo a lo más viejo. */
 function armarMovimientos(pagadas: FilaReserva[], devoluciones: FilaDevolucion[]): Movimiento[] {
@@ -214,6 +270,17 @@ function armarMovimientos(pagadas: FilaReserva[], devoluciones: FilaDevolucion[]
         valor: d.pagado,
         enCamino: false,
       })
+    }
+    // Los giros que el banco devolvió: la plata salió y volvió a entrar.
+    let salioEn = d.creada_en
+    for (const h of d.devoluciones_historial) {
+      if (h.paso === 'hecha' || h.paso === 'hecha_a_mano') salioEn = h.creado_en
+      if (h.paso !== 'reabierta') continue
+      const giro = { ...deQuien, valor: d.valor, enCamino: false }
+      movimientos.push(
+        { ...giro, fecha: salioEn, tipo: 'salida', concepto: 'Devolución' },
+        { ...giro, fecha: h.creado_en, tipo: 'entrada', concepto: 'Devolución que el banco regresó' },
+      )
     }
     if (d.estado !== 'pendiente') {
       movimientos.push({

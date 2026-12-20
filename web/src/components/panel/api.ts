@@ -27,6 +27,27 @@ export type Cuenta = {
   correo: string;
 };
 
+/** Algo que le pasó a una devolución. */
+export type Paso = {
+  paso:
+    | "anotada"
+    | "cuenta"
+    | "aprobada"
+    | "rechazada"
+    | "hecha"
+    | "hecha_a_mano"
+    | "no_llego"
+    | "llego"
+    | "reabierta"
+    | "resuelta";
+  /** Usuario del panel. Null si fue el huésped o el banco. */
+  quien: string | null;
+  referencia: string | null;
+  detalle: string | null;
+  cuenta: string | null;
+  fecha: string;
+};
+
 export type Devolucion = {
   id: string;
   /** Código del enlace que se le manda al huésped. */
@@ -53,6 +74,11 @@ export type Devolucion = {
   /** Lo que dijo el huésped cuando se le avisó que ya estaba hecha. */
   confirma: "llego" | "no_llego" | null;
   confirmaEn: string | null;
+  /** El huésped dijo que no le llegó, pero alguien revisó y la cerró. */
+  resueltaPor: string | null;
+  resueltaEn: string | null;
+  resueltaNota: string | null;
+  historial: Paso[];
   ultimoError: string | null;
   /** False si pasa del tope del delegado. */
   puedoAprobar: boolean;
@@ -90,7 +116,7 @@ export type Resumen = {
 
 /** Las que necesitan que el anfitrión las mire, aunque ya se hayan aprobado. */
 export const porRevisar = (d: Devolucion) =>
-  d.demorada || (d.estado === "hecha" && d.confirma === "no_llego");
+  d.demorada || (d.estado === "hecha" && d.confirma === "no_llego" && !d.resueltaEn);
 
 export type Calculo = { porcentaje: number; comision: number; valor: number; limite: string; motivo: string };
 

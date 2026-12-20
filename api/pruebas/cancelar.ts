@@ -64,7 +64,7 @@ async function cancelar() {
 
   const enSerio = confirmar === 'confirmar'
   const r = enSerio
-    ? await cancelarReservaPagada(env, supabase, codigo, por)
+    ? await cancelarReservaPagada(env, supabase, codigo, por, 'Consola')
     : await revisarCancelacion(supabase, codigo, por)
   if ('error' in r) throw new Error(r.error)
 

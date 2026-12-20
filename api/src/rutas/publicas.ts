@@ -184,7 +184,7 @@ publicas.get(
       .from('devoluciones')
       .select(
         `estado, valor, pagado, limite, destino, hecha_en, ultimo_error, pago_id, huesped_confirma,
-         reservas ( codigo )`,
+         resuelta_en, reservas ( codigo )`,
       )
       .eq('enlace', c.req.valid('param').enlace)
       .maybeSingle()
@@ -201,6 +201,7 @@ publicas.get(
       hechaEn: data.hecha_en,
       simulada: esSimulado(data.pago_id),
       confirma: data.huesped_confirma,
+      resuelta: data.resuelta_en !== null,
       // La cuenta nunca se devuelve completa, por si alguien más tiene el enlace.
       cuenta: cuenta.success ? cuentaCorta(cuenta.data) : null,
       // Solo si hay que escribir otra cuenta. Lo demás es asunto del anfitrión.

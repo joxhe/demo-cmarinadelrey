@@ -59,7 +59,7 @@ insert into public.temporadas (nombre, tipo, desde, hasta) values
 -- para que el calendario siempre muestre ocupación en las próximas semanas.
 -- La Cabaña 6 queda libre a propósito. La disponibilidad la llena el disparador.
 -- ---------------------------------------------------------------------------
-truncate public.devoluciones, public.huespedes, public.reservas, public.disponibilidad;
+truncate public.devoluciones_historial, public.devoluciones, public.huespedes, public.reservas, public.disponibilidad;
 
 insert into public.reservas (cabana_id, llegada, salida, huespedes, canal, estado)
 select
