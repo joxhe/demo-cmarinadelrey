@@ -129,8 +129,8 @@ export class ErrorApi extends Error {
   }
 }
 
-/** Llama a la API con la sesión de quien está en el panel. Si algo falla, lanza ErrorApi. */
-export async function llamar<T>(ruta: string, cuerpo?: object): Promise<T> {
+/** Pide algo a la API con la sesión de quien está en el panel. Si algo falla, lanza ErrorApi. */
+async function pedirALaApi(ruta: string, cuerpo?: object): Promise<Response> {
   const { data } = await obtenerSupabasePanel().auth.getSession();
   let respuesta: Response;
   try {
@@ -145,14 +145,31 @@ export async function llamar<T>(ruta: string, cuerpo?: object): Promise<T> {
   } catch {
     throw new ErrorApi(0, "No se pudo conectar con el sistema de reservas.");
   }
-  const datos = await respuesta.json().catch(() => null);
   if (!respuesta.ok) {
+    const datos = await respuesta.json().catch(() => null);
     throw new ErrorApi(
       respuesta.status,
       typeof datos?.error === "string" ? datos.error : "Algo falló. Intenta de nuevo.",
     );
   }
-  return datos as T;
+  return respuesta;
+}
+
+export async function llamar<T>(ruta: string, cuerpo?: object): Promise<T> {
+  const respuesta = await pedirALaApi(ruta, cuerpo);
+  return (await respuesta.json().catch(() => null)) as T;
+}
+
+/** Baja un archivo de la API y lo guarda en la carpeta de descargas con ese nombre. */
+export async function descargar(ruta: string, nombre: string): Promise<void> {
+  const archivo = await (await pedirALaApi(ruta)).blob();
+  const url = URL.createObjectURL(archivo);
+  const enlace = document.createElement("a");
+  enlace.href = url;
+  enlace.download = nombre;
+  enlace.click();
+  // Si se suelta enseguida, algunos navegadores no alcanzan a guardarlo.
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
 export const mensajeDe = (error: unknown) =>

@@ -3,7 +3,7 @@
 import type { Session } from "@supabase/supabase-js";
 import { useEffect, useState, type FormEvent } from "react";
 import { obtenerSupabasePanel, supabaseConfigurado } from "@/lib/supabase";
-import { ErrorApi, llamar, mensajeDe, porRevisar, type Resumen } from "./api";
+import { descargar, ErrorApi, llamar, mensajeDe, porRevisar, type Resumen } from "./api";
 import Devoluciones from "./Devoluciones";
 import Movimientos from "./Movimientos";
 import { Boton, Campo, MensajeError } from "./piezas";
@@ -130,9 +130,12 @@ function Contenido() {
             </p>
           )}
         </div>
-        <Boton estilo="secundario" onClick={() => void obtenerSupabasePanel().auth.signOut({ scope: "local" })}>
-          Salir
-        </Boton>
+        <div className="flex flex-wrap gap-2">
+          {resumen?.usuario.rol === "dueno" && <DescargarExcel hoy={resumen.hoy} alFallar={setError} />}
+          <Boton estilo="secundario" onClick={() => void obtenerSupabasePanel().auth.signOut({ scope: "local" })}>
+            Salir
+          </Boton>
+        </div>
       </header>
 
       {error && (
@@ -186,5 +189,32 @@ function Contenido() {
         </>
       )}
     </>
+  );
+}
+
+/** Los contactos y las reservas en un Excel. La API solo se lo da al dueño. */
+function DescargarExcel({ hoy, alFallar }: { hoy: string; alFallar: (error: string) => void }) {
+  const [bajando, setBajando] = useState(false);
+
+  async function bajar() {
+    setBajando(true);
+    try {
+      await descargar("/excel", `marina-del-rey-${hoy}.xlsx`);
+    } catch (fallo) {
+      alFallar(mensajeDe(fallo));
+    } finally {
+      setBajando(false);
+    }
+  }
+
+  return (
+    <Boton
+      estilo="secundario"
+      onClick={() => void bajar()}
+      disabled={bajando}
+      title="Los contactos y las reservas, en un archivo de Excel"
+    >
+      {bajando ? "Preparando…" : "Descargar Excel"}
+    </Boton>
   );
 }

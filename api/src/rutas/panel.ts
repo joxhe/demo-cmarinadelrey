@@ -11,6 +11,9 @@ import {
   volverAMandar,
   type QuienAprueba,
 } from '../lib/giros.ts'
+import { TIPO_EXCEL } from '../lib/excel.ts'
+import { libroDeContactos } from '../lib/exportar.ts'
+import { hoyEnColombia } from '../lib/fechas.ts'
 import { resumenDelPanel } from '../lib/panel.ts'
 import { supabaseServidor } from '../lib/supabase.ts'
 import { corsPagina, primerError } from './comun.ts'
@@ -52,6 +55,19 @@ panel.get('/resumen', async (c) => {
   const supabase = supabaseServidor(c.env)
   await revisarGiros(c.env, supabase)
   return c.json(await resumenDelPanel(c.env, supabase, c.get('quien')))
+})
+
+// Los contactos y las reservas en Excel. Solo el dueño: son los datos de todos los huéspedes.
+panel.get('/excel', async (c) => {
+  if (c.get('quien').rol !== 'dueno') {
+    return c.json({ error: 'Solo el dueño puede descargar los contactos.' }, 403)
+  }
+  const libro = await libroDeContactos(supabaseServidor(c.env))
+  return c.body(libro, 200, {
+    'Content-Type': TIPO_EXCEL,
+    'Content-Disposition': `attachment; filename="marina-del-rey-${hoyEnColombia()}.xlsx"`,
+    'Cache-Control': 'no-store',
+  })
 })
 
 const quienCancela = z.enum(['huesped', 'anfitrion'], 'Di quién cancela.')

@@ -110,9 +110,11 @@ Está en `/panel`: devoluciones, próximas reservas, la plata que entra y sale, 
 
 Si el usuario ya existe, le pone una contraseña nueva. Para quitarle el acceso a alguien, se borra en Supabase → Authentication → Users.
 
+"Descargar Excel" (solo el dueño) baja un archivo con dos hojas. "Contactos" trae a cada persona que dio sus datos para reservar, cuántas reservas confirmadas tiene y cuándo autorizó el uso de sus datos. "Reservas" trae todas, de todos los canales, menos las vencidas y los bloqueos. El archivo lo arma la API (`GET /panel/excel`, `api/src/lib/exportar.ts`) sin librerías: `api/src/lib/excel.ts` escribe los XML del .xlsx y los empaca en el .zip.
+
 ## Bot de los chats
 
-Los chats llegan a Chatwoot, la bandeja del equipo. Por ahora, solo los de la página; WhatsApp, Instagram y Facebook entran por el mismo camino cuando se conecten.
+Los chats llegan a Chatwoot, la bandeja del equipo. Por ahora, los de la página y WhatsApp (con el número de prueba de Meta); Instagram y Facebook entran por el mismo camino cuando se conecten.
 
 1. El huésped escribe. Chatwoot avisa a la API (`/webhooks/chatwoot`).
 2. La API guarda el mensaje y lo deja en una cola de Cloudflare. De ahí lo toma el bot (`api/src/bot/`) y le pregunta a la IA, que consulta el calendario, da precios y prepara la reserva.
