@@ -12,6 +12,13 @@ import {
   type Destino,
   type QuienAprueba,
 } from './giros.ts'
+import {
+  CAMPOS_HUESPED,
+  enlaceDeRegistro,
+  reporteSimulado,
+  verHuesped,
+  type FilaHuesped,
+} from './registro.ts'
 import type { ClienteSupabase } from './supabase.ts'
 
 const PERSONA = 'cabanas ( nombre ), contactos ( nombre, telefono )'
@@ -19,6 +26,11 @@ const CAMPOS_RESERVA = `
   codigo, estado, canal, llegada, salida, huespedes, total, anticipo, huesped, pagada_en,
   ${PERSONA}
 `
+
+// Las próximas llevan el registro de huéspedes para la TRA. La tabla se trae como
+// `registrados` porque `huespedes` ya es la columna con cuántas personas vienen.
+const CAMPOS_PROXIMA = `${CAMPOS_RESERVA}, motivo_viaje, registro_en, tra_enviada_en, tra_referencia,
+  registrados:huespedes ( ${CAMPOS_HUESPED} )`
 
 type Persona = {
   cabanas: { nombre: string } | null
@@ -35,6 +47,13 @@ type FilaReserva = Persona & {
   anticipo: number | null
   huesped: string | null
   pagada_en: string | null
+}
+type FilaProxima = FilaReserva & {
+  motivo_viaje: string | null
+  registro_en: string | null
+  tra_enviada_en: string | null
+  tra_referencia: string | null
+  registrados: FilaHuesped[]
 }
 type FilaHistorial = {
   id: number
@@ -106,7 +125,7 @@ export async function resumenDelPanel(env: Env, supabase: ClienteSupabase, quien
   const [proximas, sinDefinir, pagadas, devoluciones, problemas] = await Promise.all([
     supabase
       .from('reservas')
-      .select(CAMPOS_RESERVA)
+      .select(CAMPOS_PROXIMA)
       .in('estado', ['confirmada', 'apartada'])
       .gte('salida', hoyEnColombia())
       .order('llegada')
@@ -155,7 +174,7 @@ export async function resumenDelPanel(env: Env, supabase: ClienteSupabase, quien
     hoy: hoyEnColombia(),
     girosDisponibles: girosDisponibles(env),
     girosSimulados,
-    reservas: (proximas.data as unknown as FilaReserva[]).map(verReserva),
+    reservas: await Promise.all((proximas.data as unknown as FilaProxima[]).map((r) => verProxima(env, r))),
     sinDefinir: (sinDefinir.data as unknown as FilaReserva[]).map(verReserva),
     devoluciones: filas.map((d) => verDevolucion(d, quien)),
     movimientos,
@@ -178,6 +197,26 @@ const verReserva = (r: FilaReserva) => ({
   anticipo: r.anticipo,
   // Solo las directas con el anticipo pagado se cancelan desde aquí.
   cancelable: r.pagada_en !== null,
+})
+
+/**
+ * Una reserva próxima, con su registro de huéspedes. Solo las directas pagadas
+ * tienen enlace de registro: las de Airbnb, Booking y Expedia se registran al llegar.
+ */
+const verProxima = async (env: Env, r: FilaProxima) => ({
+  ...verReserva(r),
+  registro:
+    r.codigo && r.estado === 'confirmada' && r.pagada_en
+      ? {
+          enlace: await enlaceDeRegistro(env, r.codigo),
+          motivo: r.motivo_viaje,
+          registradoEn: r.registro_en,
+          reportadoEn: r.tra_enviada_en,
+          referencia: r.tra_referencia,
+          simulado: reporteSimulado(r.tra_referencia),
+          huespedes: [...r.registrados].sort((a, b) => a.orden - b.orden).map(verHuesped),
+        }
+      : null,
 })
 
 const verDevolucion = (d: FilaDevolucion, quien: QuienAprueba) => ({

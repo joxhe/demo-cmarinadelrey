@@ -145,7 +145,7 @@ async function responder(
         ]
         continue
       }
-      const mensaje = sinEmojisRepetidos(texto, conversacion)
+      const mensaje = medirEmojis(texto, conversacion)
       nuevos.push({ role: 'assistant', content: mensaje })
       return { nuevos, mensaje }
     }
@@ -191,26 +191,40 @@ function precioInventado(texto: string, conversacion: Mensaje[]): string | null 
 
 /** Un emoji, con su tono de piel o sus uniones (👨‍👩‍👧). */
 const EMOJI = /\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier}|\u200D\p{Extended_Pictographic})*/gu
-/** Mensajes del bot en los que se busca si el emoji ya salió. */
-const MENSAJES_SIN_REPETIR = 3
+/** Para Unicode también son emojis, pero se escriben como texto. */
+const NO_SON_EMOJIS = new Set(['©', '®', '™'])
+/** Los únicos que puede usar: van con unas cabañas frente al mar. Escritos como los deja `comoEmoji`. */
+const EMOJIS_PERMITIDOS = new Set(['🌊', '🏖', '🌴', '☀', '🙌', '👋'])
+/** Después de un mensaje con emoji, estos van sin ninguno. */
+const MENSAJES_SIN_EMOJI = 2
+/** Mensajes del bot en los que no se repite el mismo emoji. */
+const MENSAJES_SIN_REPETIR = 6
 
-const comoEmoji = (e: string) => e.trim().replace(/\uFE0F/g, '')
+/** Sin el U+FE0F ni el tono de piel: 👋🏽 y 👋 cuentan como el mismo. */
+const comoEmoji = (e: string) => e.trim().replace(/\uFE0F|\p{Emoji_Modifier}/gu, '')
+const emojisDe = (texto: string) =>
+  Array.from(texto.matchAll(EMOJI), (e) => comoEmoji(e[0])).filter((e) => !NO_SON_EMOJIS.has(e))
 
 /**
- * Quita los emojis que el bot ya usó en sus últimos mensajes. El modelo se pega
- * de uno (😊) y lo pone al final de todo, aunque las instrucciones digan que no.
- * Lo que se guarda en el historial es lo que se mandó, así él también lo ve.
+ * Deja como mucho un emoji, y solo de los permitidos, si en los dos mensajes
+ * anteriores no hubo ninguno y ese no salió en los últimos seis. El modelo se
+ * pega de uno (😊) y lo pone al final de todo, aunque las instrucciones digan
+ * que no. Lo que se guarda en el historial es lo que se mandó, así él también lo ve.
  */
-function sinEmojisRepetidos(texto: string, conversacion: Mensaje[]): string {
-  const usados = new Set(
-    conversacion
-      .filter((m) => m.role === 'assistant' && m.content)
-      .slice(-MENSAJES_SIN_REPETIR)
-      .flatMap((m) => Array.from(m.content.matchAll(EMOJI), (e) => comoEmoji(e[0]))),
-  )
-  if (usados.size === 0) return texto
+function medirEmojis(texto: string, conversacion: Mensaje[]): string {
+  const anteriores = conversacion
+    .filter((m) => m.role === 'assistant' && m.content)
+    .map((m) => emojisDe(m.content))
+  const usados = new Set(anteriores.slice(-MENSAJES_SIN_REPETIR).flat())
+  let cabeUno = anteriores.slice(-MENSAJES_SIN_EMOJI).every((e) => e.length === 0)
   const limpio = texto
-    .replace(new RegExp(` ?(?:${EMOJI.source})`, 'gu'), (e) => (usados.has(comoEmoji(e)) ? '' : e))
+    .replace(new RegExp(` ?(?:${EMOJI.source})`, 'gu'), (e) => {
+      const emoji = comoEmoji(e)
+      if (NO_SON_EMOJIS.has(emoji)) return e
+      if (!cabeUno || !EMOJIS_PERMITIDOS.has(emoji) || usados.has(emoji)) return ''
+      cabeUno = false
+      return e
+    })
     .replace(/^[ \t]+|[ \t]+$/gm, '')
     .replace(/\n{3,}/g, '\n\n')
     .trim()

@@ -13,6 +13,14 @@ import {
   revisarGiros,
 } from '../lib/giros.ts'
 import {
+  datosRegistro,
+  enlaceDeRegistro,
+  errorDelRegistro,
+  guardarRegistro,
+  porQueNoSeRegistra,
+  vistaDelRegistro,
+} from '../lib/registro.ts'
+import {
   aplicarPago,
   buscarReserva,
   codigoDeEnlaceCorto,
@@ -20,6 +28,7 @@ import {
   reservarDirecta,
   resumenPublico,
   tiempoParaPagar,
+  type Reserva,
 } from '../lib/reservas.ts'
 import { supabaseServidor } from '../lib/supabase.ts'
 import { datosHuesped, errorFechas, estadia, salidaDespuesDeLlegada } from '../lib/validacion.ts'
@@ -33,6 +42,7 @@ publicas.use('/reservas', corsPagina)
 publicas.use('/pagos/*', corsPagina)
 publicas.use('/pagar/*', corsPagina)
 publicas.use('/devoluciones/*', corsPagina)
+publicas.use('/registro/*', corsPagina)
 
 const SIN_WOMPI = 'El pago en línea todavía no está configurado (faltan las llaves de Wompi en la API).'
 
@@ -91,6 +101,10 @@ publicas.post(
   },
 )
 
+/** Lo que va en /registro?r=, si la reserva ya está pagada y confirmada. */
+const registroDe = (env: Env, r: Reserva) =>
+  r.estado === 'confirmada' ? enlaceDeRegistro(env, r.codigo) : Promise.resolve(null)
+
 /** Si un pago no pasó, se ofrece otro intento solo si quedan al menos 2 minutos. */
 const MINIMO_PARA_REINTENTAR_MS = 2 * 60_000
 
@@ -120,6 +134,7 @@ publicas.get('/pagos/:transaccion', async (c) => {
       ? await enlaceParaReserva(c.env, r, urlDeRegreso(c.env, c.req.header('Origin')))
       : null,
     requiereRevision: problema !== null,
+    registro: await registroDe(c.env, r),
   })
 })
 
@@ -141,8 +156,51 @@ publicas.get('/pagar/:enlace', async (c) => {
     urlPago: puedePagar
       ? await enlaceParaReserva(c.env, r, urlDeRegreso(c.env, c.req.header('Origin')))
       : null,
+    registro: await registroDe(c.env, r),
   })
 })
+
+// El huésped abre /registro?r=<enlace> para llenar los datos de los que vienen,
+// que pide la TRA. El enlace lleva el código de la reserva y una firma, como el
+// de pago, y le llega por el chat y en la página del pago.
+const REGISTRO_MALO = { error: 'Este enlace de registro no es válido. Pídelo de nuevo por el chat.' }
+
+async function reservaDelRegistro(env: Env, enlace: string): Promise<Reserva | null> {
+  const codigo = await codigoDeEnlaceCorto(env, enlace, 'registro')
+  return codigo ? buscarReserva(supabaseServidor(env), codigo) : null
+}
+
+publicas.get('/registro/:enlace', async (c) => {
+  const r = await reservaDelRegistro(c.env, c.req.param('enlace'))
+  if (!r) return c.json(REGISTRO_MALO, 404)
+  return c.json(await vistaDelRegistro(supabaseServidor(c.env), r))
+})
+
+publicas.post(
+  '/registro/:enlace',
+  zValidator('json', datosRegistro, (r, c) => {
+    if (!r.success) return c.json({ error: errorDelRegistro(r.error) }, 400)
+  }),
+  async (c) => {
+    const r = await reservaDelRegistro(c.env, c.req.param('enlace'))
+    if (!r) return c.json(REGISTRO_MALO, 404)
+    const cerrado = porQueNoSeRegistra(r)
+    if (cerrado) return c.json({ error: cerrado }, 409)
+    const datos = c.req.valid('json')
+    if (datos.huespedes.length > r.huespedes) {
+      return c.json(
+        { error: `Tu reserva es para ${r.huespedes} ${r.huespedes === 1 ? 'persona' : 'personas'}. Quita a quien sobra.` },
+        400,
+      )
+    }
+
+    const supabase = supabaseServidor(c.env)
+    const problema = await guardarRegistro(supabase, r.id, datos)
+    if (problema) return c.json({ error: problema }, 409)
+    const guardada = await buscarReserva(supabase, r.codigo)
+    return c.json(await vistaDelRegistro(supabase, guardada ?? r))
+  },
+)
 
 // El huésped abre /devolucion?e=<enlace> para decir a qué cuenta se le devuelve
 // y ver cómo va. El enlace es un código imposible de adivinar, distinto en cada

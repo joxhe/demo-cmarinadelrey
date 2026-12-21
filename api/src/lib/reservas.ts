@@ -8,7 +8,13 @@ import { consultarEstadia } from './estadias.ts'
 import { smoobuConfigurado } from './smoobu.ts'
 import { sigueLibreEnSmoobu, subirReserva } from './sincronizacion.ts'
 import { CRUCE_DE_RESERVAS, type ClienteSupabase } from './supabase.ts'
-import { enlaceDePago, firmaDeEnlace, firmaDeEnlaceValida, type Transaccion } from './wompi.ts'
+import {
+  enlaceDePago,
+  firmaDeEnlace,
+  firmaDeEnlaceValida,
+  type Transaccion,
+  type UsoDelEnlace,
+} from './wompi.ts'
 
 /**
  * Minutos que una reserva directa queda apartada mientras se paga el anticipo.
@@ -20,7 +26,7 @@ export const MINUTOS_APARTADO = 15
 /** Lo que se lee de una reserva para pagarla o mostrarla. */
 const CAMPOS = `
   id, codigo, estado, llegada, salida, huespedes, total, anticipo, apartada_hasta,
-  wompi_transaccion, conversacion_id,
+  wompi_transaccion, conversacion_id, motivo_viaje, registro_en, tra_enviada_en,
   cabanas ( nombre ),
   contactos ( nombre, correo, telefono )
 `
@@ -40,6 +46,12 @@ export type Reserva = {
   wompi_transaccion: string | null
   /** El chat donde se hizo. Null si se hizo en la página. */
   conversacion_id: string | null
+  /** El principal motivo del viaje, que pide la TRA. */
+  motivo_viaje: string | null
+  /** Cuándo llenó el huésped el registro para la TRA. Null si todavía no. */
+  registro_en: string | null
+  /** Cuándo se reportó a la TRA. Desde ahí el registro ya no se corrige. */
+  tra_enviada_en: string | null
   cabanas: { nombre: string } | null
   contactos: { nombre: string | null; correo: string | null; telefono: string | null } | null
 }
@@ -238,18 +250,23 @@ export function enlaceParaReserva(env: Env, r: Reserva, urlRegreso: string): Pro
 /**
  * Lo que va en el enlace corto de pago, después de `/pagar?r=`: el código de la
  * reserva y una firma, p. ej. MDR-7K3P9Q-3fa9c2e1b7d4. Es lo que manda el bot,
- * porque el enlace de Wompi es larguísimo y lleva los datos del huésped.
+ * porque el enlace de Wompi es larguísimo y lleva los datos del huésped. El del
+ * registro de huéspedes (`/registro?r=`) se arma igual, con otra firma.
  */
-export async function enlaceCorto(env: Env, codigo: string): Promise<string> {
-  return `${codigo}-${await firmaDeEnlace(env, codigo)}`
+export async function enlaceCorto(env: Env, codigo: string, uso: UsoDelEnlace = 'pago'): Promise<string> {
+  return `${codigo}-${await firmaDeEnlace(env, codigo, uso)}`
 }
 
 /** El código de la reserva, si el enlace corto es auténtico. Si no, null. */
-export async function codigoDeEnlaceCorto(env: Env, enlace: string): Promise<string | null> {
+export async function codigoDeEnlaceCorto(
+  env: Env,
+  enlace: string,
+  uso: UsoDelEnlace = 'pago',
+): Promise<string | null> {
   const partes = /^(MDR-[2-9A-Z]{6})-([0-9a-f]{12})$/i.exec(enlace.trim())
   if (!partes) return null
   const codigo = partes[1].toUpperCase()
-  return (await firmaDeEnlaceValida(env, codigo, partes[2].toLowerCase())) ? codigo : null
+  return (await firmaDeEnlaceValida(env, codigo, partes[2].toLowerCase(), uso)) ? codigo : null
 }
 
 /** Milisegundos que le quedan al apartado para pagarse. */

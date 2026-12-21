@@ -7,6 +7,7 @@ import {
   llamar,
   mensajeDe,
   porRevisar,
+  primerNombre,
   type Devolucion,
   type Reserva,
   type Resumen,
@@ -411,7 +412,6 @@ function Plazo({ limite, hoy }: { limite: string; hoy: string }) {
   );
 }
 
-const primerNombre = (nombre: string | null) => nombre?.trim().split(/\s+/)[0] ?? "";
 
 const palabras = (nombre: string) =>
   nombre

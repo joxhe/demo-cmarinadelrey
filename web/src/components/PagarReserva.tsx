@@ -2,7 +2,13 @@
 
 import { use, useEffect, useState } from "react";
 import { browser } from "react-dom";
-import { Aviso, Detalle, VolverACotizar, type ReservaPublica } from "@/components/AvisoReserva";
+import {
+  Aviso,
+  Detalle,
+  IrAlRegistro,
+  VolverACotizar,
+  type ReservaPublica,
+} from "@/components/AvisoReserva";
 import { mostrarHora, pesos } from "@/lib/formato";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL;
@@ -11,6 +17,8 @@ type Respuesta = {
   reserva: ReservaPublica;
   /** Enlace de Wompi recién hecho. Null si ya no se puede pagar. */
   urlPago: string | null;
+  /** Enlace del registro de huéspedes, si la reserva ya está pagada. */
+  registro: string | null;
 };
 
 /**
@@ -64,7 +72,7 @@ export default function PagarReserva() {
   }
   if (!respuesta) return <Aviso tono="neutro" titulo="Buscando tu reserva…" />;
 
-  const { reserva, urlPago } = respuesta;
+  const { reserva, urlPago, registro } = respuesta;
 
   if (reserva.estado === "confirmada") {
     return (
@@ -73,6 +81,7 @@ export default function PagarReserva() {
           No tienes que pagar nada más por ahora. Tu código es{" "}
           <strong className="font-semibold">{reserva.codigo}</strong>.
         </p>
+        {registro && <IrAlRegistro enlace={registro} />}
         <Detalle reserva={reserva} anticipoPagado />
       </Aviso>
     );

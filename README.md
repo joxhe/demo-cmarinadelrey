@@ -112,6 +112,18 @@ Si el usuario ya existe, le pone una contraseña nueva. Para quitarle el acceso 
 
 "Descargar Excel" (solo el dueño) baja un archivo con dos hojas. "Contactos" trae a cada persona que dio sus datos para reservar, cuántas reservas confirmadas tiene y cuándo autorizó el uso de sus datos. "Reservas" trae todas, de todos los canales, menos las vencidas y los bloqueos. El archivo lo arma la API (`GET /panel/excel`, `api/src/lib/exportar.ts`) sin librerías: `api/src/lib/excel.ts` escribe los XML del .xlsx y los empaca en el .zip.
 
+## Registro de huéspedes (TRA)
+
+Todo alojamiento tiene que registrar a cada huésped en la Tarjeta de Registro Hotelero (TRA) del Ministerio de Comercio, Industria y Turismo ([Ley 2068 de 2020, art. 22](https://www.mincit.gov.co/prensa/noticias/turismo/implementacion-tarjeta-de-registro-de-alojamiento)). Aquí el huésped lo llena antes de llegar:
+
+1. Cuando paga, recibe el enlace a `/registro?r=<código>-<firma>`: en el chat, con la confirmación del pago, y como botón en la página del pago. El bot se lo vuelve a mandar si lo pide (herramienta `registrar_huespedes`), y el panel lo manda por WhatsApp o lo copia.
+2. Llena el motivo del viaje y, de cada persona, el documento, nombres, apellidos, ciudad donde vive y ciudad de donde viene. Con pasaporte o cédula de extranjería se pide la nacionalidad; con todo lo que no sea cédula, la fecha de nacimiento; y de los menores, el parentesco con el huésped principal. Son los campos del [manual de la TRA](https://quindio.gov.co/home/docs/items/item_109/TURISMO/PRESENTACION_2_TRA.pdf) y de una [tarjeta de registro de un hotel](https://irp.cdn-website.com/8a27b35e/files/uploaded/CIC-TRA-003+TARJETA+DE+REGISTRO+DE+ALOJAMIENTO+%28TRA%29.pdf). Las ciudades se escriben libres, con sugerencias.
+3. Lo puede corregir hasta las 8:00 p. m. del día de llegada. A esa hora la tarea de cada minuto lo reporta a la TRA y ya no se puede cambiar.
+
+El reporte es simulado: marca la reserva con una referencia `SIM-…`, y el panel lo dice. Para el de verdad, el anfitrión pide el token al Ministerio con su RNT; con él se cambia el envío en `reportarALaTra` (`api/src/lib/registro.ts`). Los extranjeros también van al SIRE de Migración Colombia, que no está conectado: el panel avisa cuando hay alguno.
+
+En el enlace, los documentos se ven solo con los últimos números y sin fechas de nacimiento, por si alguien más lo tiene. Para corregir, el huésped los escribe otra vez. En el panel, en "Reservas", se ven completos, con "Ver huéspedes". Las reservas de Airbnb, Booking y Expedia no tienen enlace: esos huéspedes se registran al llegar.
+
 ## Bot de los chats
 
 Los chats llegan a Chatwoot, la bandeja del equipo. Por ahora, los de la página y WhatsApp (con el número de prueba de Meta); Instagram y Facebook entran por el mismo camino cuando se conecten.
@@ -119,7 +131,7 @@ Los chats llegan a Chatwoot, la bandeja del equipo. Por ahora, los de la página
 1. El huésped escribe. Chatwoot avisa a la API (`/webhooks/chatwoot`).
 2. La API guarda el mensaje y lo deja en una cola de Cloudflare. De ahí lo toma el bot (`api/src/bot/`) y le pregunta a la IA, que consulta el calendario, da precios y prepara la reserva.
 3. El huésped ve un resumen y tiene que aceptarlo, con los botones "Acepto" y "Cambiar algo" (o escribiéndolo). En WhatsApp, tocar un botón llega como un mensaje con ese texto; en la página, Chatwoot avisa con `message_updated` y la API lo vuelve un mensaje del huésped. La pregunta con los botones va en un mensaje aparte porque WhatsApp no deja más de 1.024 letras en un mensaje con botones. Ahí se aparta la cabaña y recibe un enlace corto a `/pagar?r=<código>-<firma>`. Esa página pide a la API (`GET /pagar/:enlace`) un enlace de Wompi nuevo, le muestra al huésped lo que va a pagar y lo lleva a Wompi. El enlace de Wompi no va en el chat porque es larguísimo y lleva el nombre, el correo y el celular del huésped. La firma sale del secreto de integridad de Wompi, para que nadie abra el pago de otro adivinando el código.
-4. Cuando paga, la confirmación le llega al mismo chat.
+4. Cuando paga, la confirmación le llega al mismo chat, con el enlace del registro de huéspedes.
 
 El resumen y el enlace de pago los escribe la API, no la IA. La IA tampoco puede apartar sin que el huésped haya visto el resumen, y el precio se vuelve a calcular antes de apartar.
 
@@ -131,7 +143,11 @@ El bot también cancela las reservas pagadas que se hicieron en ese mismo chat, 
 
 Las reservas de Airbnb, Booking, Expedia, de la página o de otro chat, y las estadías que ya empezaron, las ve una persona.
 
-El modelo se pega de un emoji (😊) y lo pone en todos los mensajes. Además de pedirle que casi no los use, la API le quita los que ya usó en sus últimos 3 mensajes.
+Si el huésped pregunta por el registro o el check-in, el bot le manda otra vez el enlace del registro de huéspedes. Los documentos no se piden ni se reciben por el chat: van solo en el enlace.
+
+El modelo se pega de un emoji (😊) y lo pone en todos los mensajes. Además de pedirle que casi no los use, la API deja pasar solo uno por mensaje y solo de estos: 🌊 🏖️ 🌴 ☀️ 🙌 👋. Los dos mensajes que siguen a uno con emoji van sin ninguno, y el mismo no se repite en 6 mensajes.
+
+El bot saluda, da la bienvenida y se presenta en su primer mensaje. Si el chat estuvo quieto 30 minutos o más, la API le avisa que el huésped volvió y lo saluda otra vez.
 
 El bot le pasa el chat a una persona si el huésped lo pide, si quiere cambiar fechas, si pregunta algo que no sabe o si algo falla. En Chatwoot el chat queda "Abierto", con una nota de lo que se habló, y el bot deja de responder. Para devolvérselo, se marca como "Pendiente".
 

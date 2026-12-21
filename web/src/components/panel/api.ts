@@ -1,3 +1,4 @@
+import type { HuespedRegistrado, Motivo } from "@/lib/registro";
 import { obtenerSupabasePanel } from "@/lib/supabase";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL;
@@ -15,6 +16,20 @@ export type Reserva = {
   total: number | null;
   anticipo: number | null;
   cancelable: boolean;
+  /** Solo en las directas pagadas, que son las que tienen enlace de registro. */
+  registro: RegistroDeHuespedes | null;
+};
+
+/** Los datos para la TRA que llenó el huésped antes de llegar. */
+export type RegistroDeHuespedes = {
+  /** Lo que va después de /registro?r= */
+  enlace: string;
+  motivo: Motivo | null;
+  registradoEn: string | null;
+  reportadoEn: string | null;
+  referencia: string | null;
+  simulado: boolean;
+  huespedes: HuespedRegistrado[];
 };
 
 export type Cuenta = {
@@ -174,6 +189,8 @@ export async function descargar(ruta: string, nombre: string): Promise<void> {
 
 export const mensajeDe = (error: unknown) =>
   error instanceof ErrorApi ? error.message : "Algo falló. Intenta de nuevo.";
+
+export const primerNombre = (nombre: string | null) => nombre?.trim().split(/\s+/)[0] ?? "";
 
 /** Enlace para abrir WhatsApp con el mensaje escrito. Null si no hay celular. */
 export function enlaceWhatsApp(telefono: string | null, mensaje: string): string | null {

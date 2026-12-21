@@ -28,6 +28,8 @@ const ESPERA_MS = 2000
 const SEGUNDOS_OCUPADA = 120
 /** Tope de mensajes de un huésped en 24 horas. De ahí en adelante lo atiende una persona. */
 const MENSAJES_POR_DIA = 80
+/** Si el chat estuvo quieto este rato, el bot vuelve a saludar y a dar la bienvenida. */
+const MINUTOS_PARA_SALUDAR_OTRA_VEZ = 30
 const LARGO_MAXIMO = 2000
 
 // ---------------------------------------------------------------------------
@@ -184,12 +186,18 @@ export async function recibirMensaje(
 // Responder
 // ---------------------------------------------------------------------------
 
-type Pendiente = { id: string; de: 'huesped' | 'persona' | 'sistema'; texto: string }
+type Pendiente = {
+  id: string
+  orden: number
+  de: 'huesped' | 'persona' | 'sistema'
+  texto: string
+  creado_en: string
+}
 
 async function leerPendientes(supabase: ClienteSupabase, id: string): Promise<Pendiente[]> {
   const { data, error } = await supabase
     .from('conversaciones_mensajes')
-    .select('id, de, texto')
+    .select('id, orden, de, texto, creado_en')
     .eq('conversacion_id', id)
     .eq('atendido', false)
     .order('orden')
@@ -258,10 +266,13 @@ async function responderPendientes(
       persona,
       memoria,
       texto: delHuesped.map((m) => m.texto).join('\n'),
-      novedades: pendientes.flatMap((m) => {
-        if (m.de === 'huesped') return []
-        return m.de === 'persona' ? `Una persona del equipo le escribió: "${m.texto}"` : m.texto
-      }),
+      novedades: [
+        ...(await siVuelve(supabase, id, delHuesped[0])),
+        ...pendientes.flatMap((m) => {
+          if (m.de === 'huesped') return []
+          return m.de === 'persona' ? `Una persona del equipo le escribió: "${m.texto}"` : m.texto
+        }),
+      ],
     })
     if (r.botones) await mandarConBotones(env, id, r.mensaje, r.botones)
     else await mandarMensaje(env, id, r.mensaje)
@@ -281,6 +292,40 @@ async function responderPendientes(
   }
   if (r.pasar) await entregar(env, supabase, id, r.pasar)
   return !r.pasar
+}
+
+/**
+ * Si antes de este mensaje el chat estuvo quieto un rato, el aviso para que el
+ * bot salude otra vez. Cuenta cualquier mensaje anterior: del huésped, del
+ * equipo o del sistema (como el aviso del pago).
+ */
+async function siVuelve(supabase: ClienteSupabase, id: string, primero: Pendiente): Promise<string[]> {
+  const { data, error } = await supabase
+    .from('conversaciones_mensajes')
+    .select('creado_en')
+    .eq('conversacion_id', id)
+    .lt('orden', primero.orden)
+    .order('orden', { ascending: false })
+    .limit(1)
+    .maybeSingle()
+  if (error) throw new Error(`No se pudo leer el último mensaje de ${id}: ${error.message}`)
+  if (!data) return []
+  const minutos = Math.floor((Date.parse(primero.creado_en) - Date.parse(data.creado_en)) / 60_000)
+  if (minutos < MINUTOS_PARA_SALUDAR_OTRA_VEZ) return []
+  return [
+    `El huésped vuelve a escribir después de ${cuantoTiempo(minutos)} sin hablar. Salúdalo otra vez, dale la bienvenida a Cabañas Marina del Rey y recuérdale que eres el asistente virtual, en una frase corta. Después responde lo que dice.`,
+  ]
+}
+
+/** 45 → "45 minutos", 150 → "2 horas", 3000 → "2 días". */
+function cuantoTiempo(minutos: number): string {
+  const [n, unidad] =
+    minutos < 60
+      ? [minutos, 'minuto']
+      : minutos < 1440
+        ? [Math.floor(minutos / 60), 'hora']
+        : [Math.floor(minutos / 1440), 'día']
+  return `${n} ${unidad}${n === 1 ? '' : 's'}`
 }
 
 async function guardarTurno(

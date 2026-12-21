@@ -2,7 +2,13 @@
 
 import { use, useEffect, useState } from "react";
 import { browser } from "react-dom";
-import { Aviso, Detalle, VolverACotizar, type ReservaPublica } from "@/components/AvisoReserva";
+import {
+  Aviso,
+  Detalle,
+  IrAlRegistro,
+  VolverACotizar,
+  type ReservaPublica,
+} from "@/components/AvisoReserva";
 import { mostrarHora } from "@/lib/formato";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL;
@@ -17,6 +23,8 @@ type Respuesta = {
   urlPago: string | null;
   /** Pago aprobado que el anfitrión tiene que revisar a mano. */
   requiereRevision: boolean;
+  /** Enlace del registro de huéspedes, si la reserva quedó confirmada. */
+  registro: string | null;
 };
 
 /**
@@ -88,15 +96,15 @@ export default function EstadoPago() {
   }
   if (!respuesta) return <Aviso tono="neutro" titulo="Revisando tu pago…" />;
 
-  const { estadoPago, reserva, urlPago, requiereRevision } = respuesta;
+  const { estadoPago, reserva, urlPago, requiereRevision, registro } = respuesta;
 
   if (reserva.estado === "confirmada") {
     return (
       <Aviso tono="exito" titulo="¡Tu reserva quedó confirmada!">
         <p>
-          Tu código de reserva es <strong className="font-semibold">{reserva.codigo}</strong>. Antes de
-          tu llegada te escribimos por WhatsApp para el registro de los huéspedes.
+          Tu código de reserva es <strong className="font-semibold">{reserva.codigo}</strong>.
         </p>
+        {registro && <IrAlRegistro enlace={registro} />}
         <Detalle reserva={reserva} anticipoPagado />
       </Aviso>
     );

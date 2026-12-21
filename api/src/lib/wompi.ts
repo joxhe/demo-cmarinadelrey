@@ -75,13 +75,18 @@ export async function enlaceDePago(env: Env, p: DatosPago): Promise<string> {
   return url.toString()
 }
 
+/** Para qué es el enlace. Cada uso firma con su etiqueta: uno no abre el otro. */
+const ETIQUETAS = { pago: 'enlace-de-pago', registro: 'registro-de-huespedes' } as const
+export type UsoDelEnlace = keyof typeof ETIQUETAS
+
 /**
- * Firma del enlace corto de pago (`/pagar?r=MDR-7K3P9Q-3fa9c2e1b7d4`). Sin ella,
+ * Firma de los enlaces cortos que se le mandan al huésped: el de pago
+ * (`/pagar?r=MDR-7K3P9Q-3fa9c2e1b7d4`) y el del registro de huéspedes. Sin ella,
  * quien adivinara un código podría abrir el pago de otro huésped, que trae su
  * nombre, correo y celular. Usa el secreto de integridad, que nunca sale de la
  * API, con una etiqueta propia para no confundirse con la firma que pide Wompi.
  */
-export async function firmaDeEnlace(env: Env, codigo: string): Promise<string> {
+export async function firmaDeEnlace(env: Env, codigo: string, uso: UsoDelEnlace = 'pago'): Promise<string> {
   const llave = await crypto.subtle.importKey(
     'raw',
     new TextEncoder().encode(env.WOMPI_INTEGRITY_SECRET),
@@ -89,14 +94,19 @@ export async function firmaDeEnlace(env: Env, codigo: string): Promise<string> {
     false,
     ['sign'],
   )
-  const firma = await crypto.subtle.sign('HMAC', llave, new TextEncoder().encode(`enlace-de-pago:${codigo}`))
+  const firma = await crypto.subtle.sign('HMAC', llave, new TextEncoder().encode(`${ETIQUETAS[uso]}:${codigo}`))
   // 12 caracteres (48 bits) bastan: cada intento de adivinar es una consulta a la API.
   return Array.from(new Uint8Array(firma).slice(0, 6), (b) => b.toString(16).padStart(2, '0')).join('')
 }
 
 /** True si la firma corresponde al código. */
-export async function firmaDeEnlaceValida(env: Env, codigo: string, firma: string): Promise<boolean> {
-  return mismoTexto(await firmaDeEnlace(env, codigo), firma)
+export async function firmaDeEnlaceValida(
+  env: Env,
+  codigo: string,
+  firma: string,
+  uso: UsoDelEnlace = 'pago',
+): Promise<boolean> {
+  return mismoTexto(await firmaDeEnlace(env, codigo, uso), firma)
 }
 
 /** Le pregunta a Wompi cómo quedó una transacción. Null si no existe. */

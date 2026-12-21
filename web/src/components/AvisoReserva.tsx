@@ -79,3 +79,21 @@ export function VolverACotizar() {
     </Link>
   );
 }
+
+/** Para las reservas pagadas: el registro de huéspedes que pide la TRA. */
+export function IrAlRegistro({ enlace }: { enlace: string }) {
+  return (
+    <div className="mt-5 rounded-xl bg-white/70 p-4 text-slate-700">
+      <p className="font-medium text-slate-900">Siguiente paso: registra a los huéspedes</p>
+      <p className="mt-1">
+        La ley pide registrar a todos los que se alojan. Hazlo ahora y no tienes que hacerlo al llegar.
+      </p>
+      <Link
+        href={`/registro?r=${encodeURIComponent(enlace)}`}
+        className="mt-3 inline-block rounded-full bg-teal-700 px-5 py-2.5 font-semibold text-white hover:bg-teal-800"
+      >
+        Registrar a los huéspedes
+      </Link>
+    </div>
+  );
+}

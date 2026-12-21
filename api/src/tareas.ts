@@ -1,5 +1,6 @@
 import { retomarChats } from './bot/atender.ts'
 import { revisarGiros } from './lib/giros.ts'
+import { reportarALaTra } from './lib/registro.ts'
 import { smoobuConfigurado } from './lib/smoobu.ts'
 import { sincronizarConSmoobu } from './lib/sincronizacion.ts'
 import { supabaseServidor } from './lib/supabase.ts'
@@ -29,6 +30,15 @@ export async function tareasProgramadas(
     await retomarChats(env, supabase)
   } catch (error) {
     console.error('No se pudieron retomar los chats sin responder', error)
+  }
+
+  // Desde la noche del día de llegada, el registro de los huéspedes se reporta a
+  // la TRA (por ahora, simulado) y ya no se puede corregir.
+  try {
+    const reportadas = await reportarALaTra(supabase)
+    if (reportadas.length > 0) console.log(`Reportadas a la TRA: ${reportadas.join(', ')}`)
+  } catch (error) {
+    console.error('No se pudieron reportar los registros a la TRA', error)
   }
 
   // Cada 15 minutos (una de cada quince vueltas) se compara todo con Smoobu,

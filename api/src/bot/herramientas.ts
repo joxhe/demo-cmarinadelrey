@@ -24,6 +24,7 @@ import {
   type DatosReserva,
   type Reserva,
 } from '../lib/reservas.ts'
+import { momentoDelReporte, porQueNoSeRegistra, urlDeRegistro } from '../lib/registro.ts'
 import type { ClienteSupabase } from '../lib/supabase.ts'
 import { datosHuesped, errorFechas, estadia, salidaDespuesDeLlegada } from '../lib/validacion.ts'
 import { wompiConfigurado } from '../lib/wompi.ts'
@@ -182,6 +183,21 @@ export const HERRAMIENTAS: Herramienta[] = [
     parameters: { type: 'object', properties: {}, additionalProperties: false },
   },
   {
+    name: 'registrar_huespedes',
+    description:
+      'Le manda al huésped el enlace para registrar a todos los que vienen en una reserva pagada de este chat: el registro de huéspedes (pre-check-in) que la ley pide para la Tarjeta de Registro Hotelero (TRA). Úsala cuando pregunte por el registro, el check-in o qué datos tiene que mandar, o si perdió el enlace.',
+    parameters: {
+      type: 'object',
+      properties: {
+        codigo: {
+          type: 'string',
+          description: 'Código de la reserva, p. ej. "MDR-4K7P2Q". Solo si tiene varias y ya dijo cuál.',
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'pasar_a_persona',
     description:
       'Le pasa el chat a una persona del equipo. El sistema le manda tu despedida al huésped y dejas de responder, hasta que el equipo te devuelva el chat.',
@@ -235,6 +251,8 @@ export async function usarHerramienta(
       return cancelarReserva(datos, turno)
     case 'confirmar_cancelacion':
       return confirmarCancelacion(turno)
+    case 'registrar_huespedes':
+      return registrarHuespedes(datos, turno)
     case 'pasar_a_persona':
       return pasarAPersona(datos, turno)
     default:
@@ -526,8 +544,16 @@ function contarReserva(r: Reserva) {
     salida: fechaEnTexto(r.salida),
     total: pesos.format(r.total),
     anticipo: pesos.format(r.anticipo),
+    ...(r.estado === 'confirmada' && { registroDeHuespedes: registroEnTexto(r) }),
   }
 }
+
+const registroEnTexto = (r: Reserva) =>
+  r.tra_enviada_en
+    ? 'hecho y ya reportado a la TRA'
+    : r.registro_en
+      ? 'hecho; lo puede corregir con registrar_huespedes'
+      : 'falta: mándale el enlace con registrar_huespedes'
 
 export function estadoEnTexto(r: Reserva): string {
   if (r.estado === 'confirmada') return 'pagada y confirmada'
@@ -553,7 +579,7 @@ const YA_NO_VIENE = 'La reserva quedó cancelada: el huésped ya no viene en esa
 const QUIEN_CANCELA = 'El huésped, por el chat con el asistente virtual'
 
 // Si el código viene mal, se busca como si no lo hubiera dicho.
-const pedidoDeCancelar = z.object({
+const conCodigo = z.object({
   codigo: z.string().trim().toUpperCase().optional().catch(undefined),
 })
 
@@ -562,7 +588,7 @@ const cuandoEs = (r: Reserva) =>
 
 async function cancelarReserva(datos: unknown, turno: Turno): Promise<Resultado> {
   const { supabase, conversacionId } = turno
-  const pedido = pedidoDeCancelar.safeParse(datos).data ?? {}
+  const pedido = conCodigo.safeParse(datos).data ?? {}
   const reservas = conversacionId ? await reservasDelChat(supabase, conversacionId) : []
   if (reservas.length === 0) {
     return {
@@ -695,6 +721,50 @@ async function enlaceDeDevolucion(
     .maybeSingle()
   if (error) throw new Error(`No se pudo leer la devolución del pago ${transaccion}: ${error.message}`)
   return (data as { enlace: string } | null)?.enlace ?? null
+}
+
+// ---------------------------------------------------------------------------
+// Registro de huéspedes
+// ---------------------------------------------------------------------------
+
+// Solo de las reservas pagadas de este chat. Los datos de los huéspedes nunca
+// pasan por el chat: van en el enlace, que lleva una firma.
+async function registrarHuespedes(datos: unknown, turno: Turno): Promise<Resultado> {
+  const { env, supabase, conversacionId } = turno
+  const pedido = conCodigo.safeParse(datos).data ?? {}
+  const reservas = conversacionId ? await reservasDelChat(supabase, conversacionId) : []
+  const abiertas = reservas.filter((r) => porQueNoSeRegistra(r) === null)
+  const elegidas = pedido.codigo ? abiertas.filter((r) => r.codigo === pedido.codigo) : abiertas
+
+  if (elegidas.length > 1) {
+    return {
+      paraModelo: `Tiene varias reservas pagadas. Pregúntale cuál y usa registrar_huespedes con el código:\n${elegidas.map(cuandoEs).join('\n')}`,
+    }
+  }
+  const [r] = elegidas
+  if (!r) {
+    const pedida = reservas.find((x) => x.codigo === pedido.codigo)
+    const porQue = (pedida ? [pedida] : reservas).map(
+      (x) => `${cuandoEs(x)}: ${porQueNoSeRegistra(x) ?? 'se puede registrar'}`,
+    )
+    return fallo(
+      reservas.length === 0
+        ? 'En este chat no se ha hecho ninguna reserva. Las de otros canales las registra el equipo: si insiste, usa pasar_a_persona.'
+        : pedido.codigo && !pedida
+          ? `La reserva ${pedido.codigo} no se hizo en este chat. Si insiste, usa pasar_a_persona.`
+          : `No hay ninguna reserva de este chat que se pueda registrar ahora:\n${porQue.join('\n')}\nSi tiene que corregir un registro que ya se reportó, usa pasar_a_persona.`,
+    )
+  }
+
+  const hasta = `${horaEnTexto(new Date(momentoDelReporte(r.llegada)))} del ${fechaEnTexto(r.llegada)}`
+  const texto = (url: string) =>
+    r.registro_en
+      ? `Ya tenemos el registro de tu reserva ${r.codigo}. Si quieres revisarlo o corregir algo, entra aquí antes de las ${hasta}:\n${url}`
+      : `Aquí registras a todos los que vienen en tu reserva ${r.codigo}. La ley lo pide en todo alojamiento y te toma unos minutos:\n${url}\n\nLo puedes llenar o corregir hasta las ${hasta}.`
+  return {
+    paraHuesped: texto(await urlDeRegistro(env, r.codigo)),
+    paraModelo: `Al huésped se le mandó este mensaje:\n\n${texto('[enlace del registro]')}\n\nSi te escribe documentos o datos de los huéspedes por aquí, dile que van en ese enlace.`,
+  }
 }
 
 // ---------------------------------------------------------------------------
