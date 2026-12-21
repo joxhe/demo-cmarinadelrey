@@ -9,6 +9,7 @@ import { z } from 'zod'
 import {
   idDeConversacion,
   loTieneElBot,
+  mandarConBotones,
   mandarMensaje,
   mandarNota,
   mostrarEscribiendo,
@@ -33,8 +34,25 @@ const LARGO_MAXIMO = 2000
 // Recibir
 // ---------------------------------------------------------------------------
 
+const chatDelAviso = z.object({
+  id: z.number().int(),
+  status: z.string(),
+  channel: z.string().nullish(),
+  meta: z
+    .object({
+      sender: z
+        .object({
+          name: z.string().nullish(),
+          phone_number: z.string().nullish(),
+          email: z.string().nullish(),
+        })
+        .nullish(),
+    })
+    .nullish(),
+})
+
 /** Lo que interesa de un aviso "message_created" de Chatwoot. */
-export const avisoMensaje = z.object({
+const avisoMensaje = z.object({
   event: z.literal('message_created'),
   id: z.number().int(),
   content: z.string().nullish(),
@@ -43,24 +61,51 @@ export const avisoMensaje = z.object({
   sender: z.object({ type: z.string().nullish() }).nullish(),
   attachments: z.array(z.object({ file_type: z.string().nullish() })).nullish(),
   account: z.object({ id: z.number().int() }),
-  conversation: z.object({
-    id: z.number().int(),
-    status: z.string(),
-    channel: z.string().nullish(),
-    meta: z
-      .object({
-        sender: z
-          .object({
-            name: z.string().nullish(),
-            phone_number: z.string().nullish(),
-            email: z.string().nullish(),
-          })
-          .nullish(),
-      })
-      .nullish(),
-  }),
+  conversation: chatDelAviso,
 })
 type AvisoMensaje = z.infer<typeof avisoMensaje>
+
+/**
+ * En la página, tocar un botón del bot no manda un mensaje: cambia el del bot y
+ * Chatwoot avisa con "message_updated", con lo que se escogió en `submitted_values`.
+ * (En WhatsApp sí llega como mensaje del huésped, con el texto del botón.)
+ */
+const avisoBoton = z.object({
+  event: z.literal('message_updated'),
+  id: z.number().int(),
+  message_type: z.literal('outgoing'),
+  content_type: z.literal('input_select'),
+  content_attributes: z.object({
+    submitted_values: z
+      .array(z.object({ title: z.string().nullish(), value: z.string().nullish() }))
+      .min(1),
+  }),
+  account: z.object({ id: z.number().int() }),
+  conversation: chatDelAviso,
+})
+
+/**
+ * Lee un aviso de Chatwoot. Un botón tocado en la página se vuelve un mensaje del
+ * huésped con el texto del botón. Los demás avisos (chat abierto, resuelto,
+ * cambios de estado de un mensaje) dan null.
+ */
+export function leerAviso(cuerpo: unknown): AvisoMensaje | null {
+  const mensaje = avisoMensaje.safeParse(cuerpo)
+  if (mensaje.success) return mensaje.data
+  const boton = avisoBoton.safeParse(cuerpo)
+  if (!boton.success) return null
+  const [escogido] = boton.data.content_attributes.submitted_values
+  return {
+    event: 'message_created',
+    // El mensaje del bot no se guarda, así que su id queda libre. Si Chatwoot
+    // repite el aviso, la respuesta no se guarda dos veces.
+    id: boton.data.id,
+    content: escogido.title ?? escogido.value,
+    message_type: 'incoming',
+    account: boton.data.account,
+    conversation: boton.data.conversation,
+  }
+}
 
 const CANALES: Record<string, Canal> = {
   'Channel::Whatsapp': 'whatsapp',
@@ -218,13 +263,22 @@ async function responderPendientes(
         return m.de === 'persona' ? `Una persona del equipo le escribió: "${m.texto}"` : m.texto
       }),
     })
-    await mandarMensaje(env, id, r.mensaje)
+    if (r.botones) await mandarConBotones(env, id, r.mensaje, r.botones)
+    else await mandarMensaje(env, id, r.mensaje)
   } finally {
     await mostrarEscribiendo(env, id, false)
   }
   // Se guarda después de mandar: si algo se cae antes, se vuelve a intentar.
   await guardarTurno(supabase, id, r.memoria, pendientes)
 
+  if (r.nota) {
+    try {
+      await mandarNota(env, id, r.nota)
+    } catch (error) {
+      // Lo que pasó ya está en el panel. La nota solo avisa.
+      console.error(`No se pudo dejar la nota en ${id}`, error)
+    }
+  }
   if (r.pasar) await entregar(env, supabase, id, r.pasar)
   return !r.pasar
 }

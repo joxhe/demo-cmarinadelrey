@@ -2,8 +2,9 @@
 // (precios, cupos, que el huésped haya aceptado) se revisan aquí.
 
 import { z } from 'zod'
+import { cancelarReservaPagada, revisarCancelacion } from '../lib/cancelaciones.ts'
 import { PORCENTAJE_ANTICIPO } from '../lib/cotizacion.ts'
-import { pesos, POLITICA, textoPolitica } from '../lib/devoluciones.ts'
+import { pesos, POLITICA, textoPolitica, type Devolucion } from '../lib/devoluciones.ts'
 import { consultarEstadia, NOCHES_MAXIMAS } from '../lib/estadias.ts'
 import {
   diasEntre,
@@ -15,7 +16,8 @@ import {
   sumarDias,
 } from '../lib/fechas.ts'
 import {
-  enlaceParaReserva,
+  buscarReserva,
+  enlaceCorto,
   reservarDirecta,
   reservasDelChat,
   tiempoParaPagar,
@@ -29,10 +31,19 @@ import { origenesPermitidos } from '../rutas/comun.ts'
 import type { Herramienta } from './modelo.ts'
 
 /** Una reserva que ya se le mostró al huésped y que falta que acepte. */
-export type Borrador = Omit<DatosReserva, 'canal' | 'conversacionId'> & {
+export type ReservaPorAceptar = Omit<DatosReserva, 'canal' | 'conversacionId'> & {
   cabana: string
   total: number
 }
+
+/**
+ * Una cancelación que se le mostró al huésped en el turno anterior. Solo dura
+ * ese turno: si responde otra cosa, hay que mostrársela de nuevo.
+ */
+export type CancelacionPorConfirmar = { cancelar: string; devolucion: number }
+
+/** Lo último que se le mostró al huésped para que diga si sí. Uno a la vez. */
+export type Borrador = ReservaPorAceptar | CancelacionPorConfirmar
 
 export type Traspaso = { motivo: string; resumen: string }
 
@@ -48,14 +59,23 @@ export type Turno = {
   /** El que queda para el próximo turno. */
   borradorNuevo: Borrador | null
   pasar: Traspaso | null
+  /** Un aviso para el equipo que el huésped no ve. */
+  nota: string | null
 }
 
 /**
  * `paraModelo` es el resultado. Si viene `paraHuesped`, el sistema le manda ese
  * texto tal cual y el turno termina ahí: así los precios, la política y el enlace
- * de pago no pasan por las manos del modelo.
+ * de pago no pasan por las manos del modelo. `botones` van debajo del último
+ * párrafo; al tocar uno, llega como si el huésped lo hubiera escrito.
  */
-type Resultado = { paraModelo: string; paraHuesped?: string }
+type Resultado = { paraModelo: string; paraHuesped?: string; botones?: string[] }
+
+/** Los botones del resumen. WhatsApp no deja más de 3 ni de más de 20 letras. */
+export const BOTONES_DEL_RESUMEN = ['Acepto', 'Cambiar algo']
+export const BOTONES_DE_CANCELAR = ['Sí, cancelar', 'No, la dejo']
+
+const entreComillas = (botones: string[]) => botones.map((b) => `"${b}"`).join(' y ')
 
 const fallo = (mensaje: string): Resultado => ({ paraModelo: `Error: ${mensaje}` })
 
@@ -141,6 +161,27 @@ export const HERRAMIENTAS: Herramienta[] = [
     parameters: { type: 'object', properties: {}, additionalProperties: false },
   },
   {
+    name: 'cancelar_reserva',
+    description:
+      'Le muestra al huésped cuánto se le devuelve si cancela una reserva pagada que hizo en este chat, y le pregunta si confirma. Todavía no cancela nada. Úsala cada vez que diga que quiere cancelar.',
+    parameters: {
+      type: 'object',
+      properties: {
+        codigo: {
+          type: 'string',
+          description: 'Código de la reserva, p. ej. "MDR-4K7P2Q". Solo si tiene varias y ya dijo cuál.',
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'confirmar_cancelacion',
+    description:
+      'Cancela la reserva que se le acaba de mostrar con cancelar_reserva y le manda al huésped el enlace de la devolución. No se puede deshacer: úsala solo si a ese mensaje respondió claramente que sí la cancela.',
+    parameters: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
     name: 'pasar_a_persona',
     description:
       'Le pasa el chat a una persona del equipo. El sistema le manda tu despedida al huésped y dejas de responder, hasta que el equipo te devuelva el chat.',
@@ -190,6 +231,10 @@ export async function usarHerramienta(
       return consultarMiReserva(turno)
     case 'reenviar_enlace_de_pago':
       return reenviarEnlace(turno)
+    case 'cancelar_reserva':
+      return cancelarReserva(datos, turno)
+    case 'confirmar_cancelacion':
+      return confirmarCancelacion(turno)
     case 'pasar_a_persona':
       return pasarAPersona(datos, turno)
     default:
@@ -368,13 +413,14 @@ Al aceptar, también autorizas a Cabañas Marina del Rey a usar tus datos para g
 ¿Aceptas? Responde "Acepto" y te mando el enlace de pago.`
   return {
     paraHuesped: resumen,
-    paraModelo: `Al huésped se le mandó este mensaje. Espera su respuesta:\n\n${resumen}`,
+    botones: BOTONES_DEL_RESUMEN,
+    paraModelo: `Al huésped se le mandó este mensaje, con los botones ${entreComillas(BOTONES_DEL_RESUMEN)} debajo. Espera su respuesta:\n\n${resumen}`,
   }
 }
 
 async function confirmarReserva(turno: Turno): Promise<Resultado> {
   const { env, supabase, borrador, canal, conversacionId } = turno
-  if (!borrador) {
+  if (!borrador || 'cancelar' in borrador) {
     return fallo(
       'El huésped no ha visto ningún resumen. Usa preparar_reserva y espera a que responda.',
     )
@@ -429,7 +475,9 @@ async function apartadas({ supabase, conversacionId }: Turno): Promise<Reserva[]
 }
 
 async function mandarEnlace(env: Env, r: Reserva, saludo: string): Promise<Resultado> {
-  const enlace = await enlaceParaReserva(env, r, `${origenesPermitidos(env)[0]}/pago`)
+  // Un enlace corto a la página de las cabañas. Ahí se arma el de Wompi, que es
+  // larguísimo y lleva el nombre, el correo y el celular del huésped.
+  const enlace = `${origenesPermitidos(env)[0]}/pagar?r=${await enlaceCorto(env, r.codigo)}`
   const limite = new Date(Date.now() + tiempoParaPagar(r))
   const texto = (url: string) => `${saludo}
 
@@ -488,6 +536,165 @@ export function estadoEnTexto(r: Reserva): string {
   return r.estado === 'apartada' && minutos > 0
     ? `apartada, falta pagar el anticipo; le quedan ${minutos} minutos`
     : 'vencida: no se pagó a tiempo y la cabaña quedó libre'
+}
+
+// ---------------------------------------------------------------------------
+// Cancelar
+// ---------------------------------------------------------------------------
+
+// Solo las reservas pagadas que se hicieron en este mismo chat: así nadie cancela
+// la de otro sabiendo el código. Las demás las cancela una persona en el panel.
+// La plata no sale sola: el anfitrión aprueba cada devolución en el panel.
+
+/** Para que después no le diga "te esperamos". */
+const YA_NO_VIENE = 'La reserva quedó cancelada: el huésped ya no viene en esas fechas.'
+
+/** Así queda anotado en el historial de la reserva quién la canceló. */
+const QUIEN_CANCELA = 'El huésped, por el chat con el asistente virtual'
+
+// Si el código viene mal, se busca como si no lo hubiera dicho.
+const pedidoDeCancelar = z.object({
+  codigo: z.string().trim().toUpperCase().optional().catch(undefined),
+})
+
+const cuandoEs = (r: Reserva) =>
+  `${r.codigo} (${r.cabanas?.nombre}, del ${fechaEnTexto(r.llegada)} al ${fechaEnTexto(r.salida)})`
+
+async function cancelarReserva(datos: unknown, turno: Turno): Promise<Resultado> {
+  const { supabase, conversacionId } = turno
+  const pedido = pedidoDeCancelar.safeParse(datos).data ?? {}
+  const reservas = conversacionId ? await reservasDelChat(supabase, conversacionId) : []
+  if (reservas.length === 0) {
+    return {
+      paraModelo:
+        'En este chat no se ha hecho ninguna reserva, y aquí solo se pueden cancelar las de este chat. Usa pasar_a_persona ahora mismo, sin pedirle más datos.',
+    }
+  }
+
+  const hoy = hoyEnColombia()
+  const cancelables = reservas.filter((r) => r.estado === 'confirmada' && r.llegada > hoy)
+  if (pedido.codigo) {
+    const r = cancelables.find((x) => x.codigo === pedido.codigo)
+    if (!r) {
+      const otra = reservas.find((x) => x.codigo === pedido.codigo)
+      return fallo(
+        otra
+          ? `La reserva ${otra.codigo} no se puede cancelar aquí: está ${estadoEnTexto(otra)}${otra.estado === 'confirmada' ? ' y la estadía ya empezó o ya pasó' : ''}. Si insiste, usa pasar_a_persona.`
+          : `La reserva ${pedido.codigo} no se hizo en este chat. Usa pasar_a_persona para que la revise una persona.`,
+      )
+    }
+    return mostrarCancelacion(turno, r)
+  }
+
+  if (cancelables.length === 1) return mostrarCancelacion(turno, cancelables[0])
+  if (cancelables.length > 1) {
+    return {
+      paraModelo: `Tiene varias reservas pagadas. Pregúntale cuál quiere cancelar y usa cancelar_reserva con el código:\n${cancelables.map(cuandoEs).join('\n')}`,
+    }
+  }
+  const [apartada] = await apartadas(turno)
+  if (apartada) {
+    const limite = new Date(Date.now() + tiempoParaPagar(apartada))
+    return {
+      paraModelo: `La reserva ${apartada.codigo} todavía no está pagada, así que no hay nada que cancelar: si no paga, la cabaña se libera sola a las ${horaEnTexto(limite)}. Díselo.`,
+    }
+  }
+  return {
+    paraModelo: `En este chat no hay reservas pagadas por cancelar. Estas son las del chat:\n${reservas.map((r) => `${cuandoEs(r)}: ${estadoEnTexto(r)}`).join('\n')}\nSi la estadía ya empezó, o dice que tiene otra reserva, usa pasar_a_persona.`,
+  }
+}
+
+/** Le muestra cuánto se le devuelve y le pregunta si confirma. */
+async function mostrarCancelacion(turno: Turno, r: Reserva, aviso = ''): Promise<Resultado> {
+  const revision = await revisarCancelacion(turno.supabase, r.codigo, 'huesped')
+  if ('error' in revision) return fallo(revision.error)
+  const { devolucion: d } = revision
+
+  const cuanto =
+    d.valor > 0
+      ? `te devolvemos ${pesos.format(d.valor)} de los ${pesos.format(r.anticipo)} que pagaste${porQue(d)}. La plata te llega a más tardar el ${fechaEnTexto(d.limite)}.`
+      : `según la política de cancelación que aceptaste, ya no hay devolución del anticipo de ${pesos.format(r.anticipo)}.`
+  const texto = `${aviso}Si cancelas tu reserva ${cuandoEs(r)}, ${cuanto}
+
+La cabaña queda libre para otras personas y no se puede deshacer.
+
+¿Confirmas que quieres cancelarla?`
+  turno.borradorNuevo = { cancelar: r.codigo, devolucion: d.valor }
+  return {
+    paraHuesped: texto,
+    botones: BOTONES_DE_CANCELAR,
+    paraModelo: `Al huésped se le mandó este mensaje, con los botones ${entreComillas(BOTONES_DE_CANCELAR)} debajo. Espera su respuesta:\n\n${texto}`,
+  }
+}
+
+function porQue(d: Devolucion): string {
+  if (d.motivo === 'retracto') return ' (todo, porque estás a tiempo de retractarte de la compra)'
+  if (d.porcentaje < 100) return ` (el ${d.porcentaje} % del anticipo)`
+  return d.comision > 0
+    ? ` (el anticipo, menos ${pesos.format(d.comision)} de la comisión de la pasarela de pagos)`
+    : ''
+}
+
+async function confirmarCancelacion(turno: Turno): Promise<Resultado> {
+  const { env, supabase, borrador } = turno
+  if (!borrador || !('cancelar' in borrador)) {
+    return fallo(
+      'El huésped no acaba de ver cuánto se le devuelve. Usa cancelar_reserva y espera a que confirme.',
+    )
+  }
+  turno.borradorNuevo = null
+  const reserva = await buscarReserva(supabase, borrador.cancelar)
+  if (!reserva) return fallo(`No existe la reserva ${borrador.cancelar}.`)
+
+  // Si cambió el día desde que lo vio, pudo cambiar lo que se devuelve.
+  const antes = await revisarCancelacion(supabase, reserva.codigo, 'huesped')
+  if ('error' in antes) return fallo(antes.error)
+  if (antes.devolucion.valor !== borrador.devolucion) {
+    return mostrarCancelacion(turno, reserva, 'Antes de cancelar: cambió lo que se devuelve. ')
+  }
+
+  const r = await cancelarReservaPagada(env, supabase, reserva.codigo, 'huesped', QUIEN_CANCELA)
+  if ('error' in r) return fallo(r.error)
+  const { devolucion: d } = r
+
+  const listo = `Listo, cancelé tu reserva ${reserva.codigo}.`
+  if (d.valor === 0) {
+    turno.nota = `El huésped canceló la reserva ${reserva.codigo} por el chat. Según la política no hay devolución.`
+    const texto = `${listo} Como te conté, esta vez no hay devolución del anticipo.`
+    return { paraHuesped: texto, paraModelo: `${YA_NO_VIENE} Al huésped se le mandó este mensaje:\n\n${texto}` }
+  }
+
+  const deber = `Hay que devolverle ${pesos.format(d.valor)} a más tardar el ${fechaEnTexto(d.limite)}`
+  const enlace = await enlaceDeDevolucion(supabase, r.reserva.wompi_transaccion)
+  if (!enlace) {
+    turno.nota = `El huésped canceló la reserva ${reserva.codigo} por el chat. ${deber}. No se encontró el enlace de la devolución: mándaselo desde el panel.`
+    const texto = `${listo} Te devolvemos ${pesos.format(d.valor)} a más tardar el ${fechaEnTexto(d.limite)}. Una persona del equipo te escribe por aquí para pedirte la cuenta.`
+    return { paraHuesped: texto, paraModelo: `${YA_NO_VIENE} Al huésped se le mandó este mensaje:\n\n${texto}` }
+  }
+
+  turno.nota = `El huésped canceló la reserva ${reserva.codigo} por el chat. ${deber}. Ya tiene el enlace para dar su cuenta: cuando la dé, aprueba la devolución en el panel.`
+  const texto = (url: string) => `${listo} Te devolvemos ${pesos.format(d.valor)} a más tardar el ${fechaEnTexto(d.limite)}.
+
+Entra aquí y dinos a qué cuenta o Nequi te la mandamos. Ahí mismo ves cómo va:
+${url}`
+  return {
+    paraHuesped: texto(`${origenesPermitidos(env)[0]}/devolucion?e=${enlace}`),
+    paraModelo: `${YA_NO_VIENE} Al huésped se le mandó este mensaje:\n\n${texto('[enlace de la devolución]')}`,
+  }
+}
+
+async function enlaceDeDevolucion(
+  supabase: ClienteSupabase,
+  transaccion: string | null,
+): Promise<string | null> {
+  if (!transaccion) return null
+  const { data, error } = await supabase
+    .from('devoluciones')
+    .select('enlace')
+    .eq('wompi_transaccion', transaccion)
+    .maybeSingle()
+  if (error) throw new Error(`No se pudo leer la devolución del pago ${transaccion}: ${error.message}`)
+  return (data as { enlace: string } | null)?.enlace ?? null
 }
 
 // ---------------------------------------------------------------------------

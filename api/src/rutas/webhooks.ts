@@ -1,7 +1,7 @@
 import { Hono } from 'hono'
 import type { MiddlewareHandler } from 'hono'
 import { z } from 'zod'
-import { atender, avisoMensaje, botConfigurado, recibirMensaje } from '../bot/atender.ts'
+import { atender, botConfigurado, leerAviso, recibirMensaje } from '../bot/atender.ts'
 import { conversar, type Memoria } from '../bot/conversar.ts'
 import { MODELOS } from '../bot/modelo.ts'
 import { aplicarPago } from '../lib/reservas.ts'
@@ -117,12 +117,12 @@ webhooks.post('/wompi', async (c) => {
 // que no sea 2xx, Chatwoot le pasa el chat a una persona.
 webhooks.post('/chatwoot', exigirToken, async (c) => {
   if (!botConfigurado(c.env)) return c.json({ error: 'sin configurar' }, 503)
-  const aviso = avisoMensaje.safeParse(await c.req.json().catch(() => null))
+  const aviso = leerAviso(await c.req.json().catch(() => null))
   // Los demás avisos (chat abierto, resuelto, actualizado) no interesan.
-  if (!aviso.success) return c.json({ ok: true })
+  if (!aviso) return c.json({ ok: true })
 
   const supabase = supabaseServidor(c.env)
-  const id = await recibirMensaje(supabase, aviso.data)
+  const id = await recibirMensaje(supabase, aviso)
   if (id) await c.env.CHATS.send(id)
   return c.json({ ok: true })
 })

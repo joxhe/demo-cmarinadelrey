@@ -8,7 +8,7 @@ import { consultarEstadia } from './estadias.ts'
 import { smoobuConfigurado } from './smoobu.ts'
 import { sigueLibreEnSmoobu, subirReserva } from './sincronizacion.ts'
 import { CRUCE_DE_RESERVAS, type ClienteSupabase } from './supabase.ts'
-import { enlaceDePago, type Transaccion } from './wompi.ts'
+import { enlaceDePago, firmaDeEnlace, firmaDeEnlaceValida, type Transaccion } from './wompi.ts'
 
 /**
  * Minutos que una reserva directa queda apartada mientras se paga el anticipo.
@@ -217,7 +217,7 @@ export async function reservasDelChat(
 // Pagar
 // ---------------------------------------------------------------------------
 
-async function buscarReserva(supabase: ClienteSupabase, codigo: string): Promise<Reserva | null> {
+export async function buscarReserva(supabase: ClienteSupabase, codigo: string): Promise<Reserva | null> {
   const { data, error } = await supabase.from('reservas').select(CAMPOS).eq('codigo', codigo).maybeSingle()
   if (error) throw new Error(`No se pudo leer la reserva ${codigo}: ${error.message}`)
   return data as unknown as Reserva | null
@@ -233,6 +233,23 @@ export function enlaceParaReserva(env: Env, r: Reserva, urlRegreso: string): Pro
     urlRegreso,
     cliente: r.contactos ?? { nombre: null, correo: null, telefono: null },
   })
+}
+
+/**
+ * Lo que va en el enlace corto de pago, después de `/pagar?r=`: el código de la
+ * reserva y una firma, p. ej. MDR-7K3P9Q-3fa9c2e1b7d4. Es lo que manda el bot,
+ * porque el enlace de Wompi es larguísimo y lleva los datos del huésped.
+ */
+export async function enlaceCorto(env: Env, codigo: string): Promise<string> {
+  return `${codigo}-${await firmaDeEnlace(env, codigo)}`
+}
+
+/** El código de la reserva, si el enlace corto es auténtico. Si no, null. */
+export async function codigoDeEnlaceCorto(env: Env, enlace: string): Promise<string | null> {
+  const partes = /^(MDR-[2-9A-Z]{6})-([0-9a-f]{12})$/i.exec(enlace.trim())
+  if (!partes) return null
+  const codigo = partes[1].toUpperCase()
+  return (await firmaDeEnlaceValida(env, codigo, partes[2].toLowerCase())) ? codigo : null
 }
 
 /** Milisegundos que le quedan al apartado para pagarse. */

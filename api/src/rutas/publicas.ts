@@ -14,6 +14,8 @@ import {
 } from '../lib/giros.ts'
 import {
   aplicarPago,
+  buscarReserva,
+  codigoDeEnlaceCorto,
   enlaceParaReserva,
   reservarDirecta,
   resumenPublico,
@@ -29,6 +31,7 @@ export const publicas = new Hono<{ Bindings: Env }>()
 publicas.use('/cotizar', corsPagina)
 publicas.use('/reservas', corsPagina)
 publicas.use('/pagos/*', corsPagina)
+publicas.use('/pagar/*', corsPagina)
 publicas.use('/devoluciones/*', corsPagina)
 
 const SIN_WOMPI = 'El pago en línea todavía no está configurado (faltan las llaves de Wompi en la API).'
@@ -117,6 +120,27 @@ publicas.get('/pagos/:transaccion', async (c) => {
       ? await enlaceParaReserva(c.env, r, urlDeRegreso(c.env, c.req.header('Origin')))
       : null,
     requiereRevision: problema !== null,
+  })
+})
+
+// El bot no manda el enlace de Wompi, que es larguísimo y lleva el nombre, el
+// correo y el celular del huésped, sino /pagar?r=<enlace corto> en la página. La
+// página pregunta aquí y recibe un enlace de Wompi nuevo, si todavía hay tiempo.
+const ENLACE_DE_PAGO_MALO = { error: 'Este enlace de pago no es válido. Pide uno nuevo por el chat.' }
+
+publicas.get('/pagar/:enlace', async (c) => {
+  if (!wompiConfigurado(c.env)) return c.json({ error: SIN_WOMPI }, 503)
+  const codigo = await codigoDeEnlaceCorto(c.env, c.req.param('enlace'))
+  if (!codigo) return c.json(ENLACE_DE_PAGO_MALO, 404)
+  const r = await buscarReserva(supabaseServidor(c.env), codigo)
+  if (!r) return c.json(ENLACE_DE_PAGO_MALO, 404)
+
+  const puedePagar = r.estado === 'apartada' && tiempoParaPagar(r) > MINIMO_PARA_REINTENTAR_MS
+  return c.json({
+    reserva: resumenPublico(r),
+    urlPago: puedePagar
+      ? await enlaceParaReserva(c.env, r, urlDeRegreso(c.env, c.req.header('Origin')))
+      : null,
   })
 })
 

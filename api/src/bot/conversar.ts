@@ -42,8 +42,12 @@ export type Respuesta = {
   memoria: Memoria
   /** Lo que hay que mandarle al huésped. */
   mensaje: string
+  /** Botones de respuesta que van debajo del último párrafo del mensaje. */
+  botones: string[] | null
   /** Si viene, el chat pasa a una persona después de mandar el mensaje. */
   pasar: Traspaso | null
+  /** Un aviso para el equipo que el huésped no ve. */
+  nota: string | null
 }
 
 const DISCULPA =
@@ -56,8 +60,10 @@ export async function conversar(e: Entrada): Promise<Respuesta> {
     canal: e.canal,
     conversacionId: e.conversacionId,
     borrador: e.memoria.borrador,
-    borradorNuevo: e.memoria.borrador,
+    // Una cancelación se confirma en el mensaje que sigue o se vuelve a mostrar.
+    borradorNuevo: e.memoria.borrador && 'cancelar' in e.memoria.borrador ? null : e.memoria.borrador,
     pasar: null,
+    nota: null,
   }
   // El huésped no puede hacer pasar lo suyo por un contexto del sistema.
   const texto = e.texto.replace(/<\/?contexto>/gi, '')
@@ -67,11 +73,13 @@ export async function conversar(e: Entrada): Promise<Respuesta> {
   ]
 
   try {
-    const { nuevos, mensaje } = await responder(hasta, turno, e.modelo ?? MODELO)
+    const { nuevos, mensaje, botones } = await responder(hasta, turno, e.modelo ?? MODELO)
     return {
       memoria: { historial: [...hasta, ...nuevos], borrador: turno.borradorNuevo },
       mensaje: turno.pasar ? avisarHorario(mensaje) : mensaje,
+      botones: turno.pasar ? null : (botones ?? null),
       pasar: turno.pasar,
+      nota: turno.nota,
     }
   } catch (error) {
     console.error('El bot no pudo responder', error)
@@ -81,6 +89,9 @@ export async function conversar(e: Entrada): Promise<Respuesta> {
         borrador: turno.borradorNuevo,
       },
       mensaje: avisarHorario(DISCULPA),
+      botones: null,
+      // Si alcanzó a cancelar algo antes del error, el equipo igual se entera.
+      nota: turno.nota,
       pasar: turno.pasar ?? {
         motivo: seAcaboElCupo(error)
           ? 'Se acabó el cupo gratis de IA de hoy'
@@ -104,7 +115,7 @@ async function responder(
   hasta: Mensaje[],
   turno: Turno,
   modelo: Modelo,
-): Promise<{ nuevos: Mensaje[]; mensaje: string }> {
+): Promise<{ nuevos: Mensaje[]; mensaje: string; botones?: string[] }> {
   const nuevos: Mensaje[] = []
   let correccion: Mensaje[] = []
   let yaCallo = false
@@ -134,21 +145,23 @@ async function responder(
         ]
         continue
       }
-      nuevos.push({ role: 'assistant', content: texto })
-      return { nuevos, mensaje: texto }
+      const mensaje = sinEmojisRepetidos(texto, conversacion)
+      nuevos.push({ role: 'assistant', content: mensaje })
+      return { nuevos, mensaje }
     }
     nuevos.push({ role: 'assistant', content: texto, tool_calls: usos })
 
     let paraHuesped: string | undefined
+    let botones: string[] | undefined
     for (const uso of usos) {
       // Un mensaje del sistema termina el turno: lo que venga después no se hace.
       const r = paraHuesped
         ? { paraModelo: 'Error: antes hay que esperar la respuesta del huésped.' }
         : await usarHerramienta(uso.function.name, uso.function.arguments, turno)
-      if ('paraHuesped' in r) paraHuesped = r.paraHuesped
+      if ('paraHuesped' in r) ({ paraHuesped, botones } = r)
       nuevos.push({ role: 'tool', tool_call_id: uso.id, content: r.paraModelo })
     }
-    if (paraHuesped) return { nuevos, mensaje: paraHuesped }
+    if (paraHuesped) return { nuevos, mensaje: paraHuesped, botones }
   }
   throw new Error(`El modelo no terminó en ${RONDAS_MAXIMAS} rondas`)
 }
@@ -174,6 +187,34 @@ function precioInventado(texto: string, conversacion: Mensaje[]): string | null 
   const conocidos = numeros(conversacion.map((m) => m.content).join('\n'))
   const precios = texto.match(/\$\s?\d[\d.,]*\d/g) ?? []
   return precios.find((p) => !conocidos.includes(numeros(p).replace(/\D/g, ''))) ?? null
+}
+
+/** Un emoji, con su tono de piel o sus uniones (👨‍👩‍👧). */
+const EMOJI = /\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier}|\u200D\p{Extended_Pictographic})*/gu
+/** Mensajes del bot en los que se busca si el emoji ya salió. */
+const MENSAJES_SIN_REPETIR = 3
+
+const comoEmoji = (e: string) => e.trim().replace(/\uFE0F/g, '')
+
+/**
+ * Quita los emojis que el bot ya usó en sus últimos mensajes. El modelo se pega
+ * de uno (😊) y lo pone al final de todo, aunque las instrucciones digan que no.
+ * Lo que se guarda en el historial es lo que se mandó, así él también lo ve.
+ */
+function sinEmojisRepetidos(texto: string, conversacion: Mensaje[]): string {
+  const usados = new Set(
+    conversacion
+      .filter((m) => m.role === 'assistant' && m.content)
+      .slice(-MENSAJES_SIN_REPETIR)
+      .flatMap((m) => Array.from(m.content.matchAll(EMOJI), (e) => comoEmoji(e[0]))),
+  )
+  if (usados.size === 0) return texto
+  const limpio = texto
+    .replace(new RegExp(` ?(?:${EMOJI.source})`, 'gu'), (e) => (usados.has(comoEmoji(e)) ? '' : e))
+    .replace(/^[ \t]+|[ \t]+$/gm, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+  return limpio || texto
 }
 
 /** Deja los últimos mensajes, empezando por uno que haya escrito el huésped. */

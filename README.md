@@ -116,12 +116,22 @@ Los chats llegan a Chatwoot, la bandeja del equipo. Por ahora, solo los de la p�
 
 1. El huésped escribe. Chatwoot avisa a la API (`/webhooks/chatwoot`).
 2. La API guarda el mensaje y lo deja en una cola de Cloudflare. De ahí lo toma el bot (`api/src/bot/`) y le pregunta a la IA, que consulta el calendario, da precios y prepara la reserva.
-3. El huésped ve un resumen y tiene que aceptarlo. Ahí se aparta la cabaña y recibe el enlace de Wompi.
+3. El huésped ve un resumen y tiene que aceptarlo, con los botones "Acepto" y "Cambiar algo" (o escribiéndolo). En WhatsApp, tocar un botón llega como un mensaje con ese texto; en la página, Chatwoot avisa con `message_updated` y la API lo vuelve un mensaje del huésped. La pregunta con los botones va en un mensaje aparte porque WhatsApp no deja más de 1.024 letras en un mensaje con botones. Ahí se aparta la cabaña y recibe un enlace corto a `/pagar?r=<código>-<firma>`. Esa página pide a la API (`GET /pagar/:enlace`) un enlace de Wompi nuevo, le muestra al huésped lo que va a pagar y lo lleva a Wompi. El enlace de Wompi no va en el chat porque es larguísimo y lleva el nombre, el correo y el celular del huésped. La firma sale del secreto de integridad de Wompi, para que nadie abra el pago de otro adivinando el código.
 4. Cuando paga, la confirmación le llega al mismo chat.
 
 El resumen y el enlace de pago los escribe la API, no la IA. La IA tampoco puede apartar sin que el huésped haya visto el resumen, y el precio se vuelve a calcular antes de apartar.
 
-El bot le pasa el chat a una persona si el huésped lo pide, si quiere cancelar o cambiar fechas, si pregunta algo que no sabe o si algo falla. En Chatwoot el chat queda "Abierto", con una nota de lo que se habló, y el bot deja de responder. Para devolvérselo, se marca como "Pendiente".
+El bot también cancela las reservas pagadas que se hicieron en ese mismo chat, para que nadie cancele la de otro sabiendo el código:
+
+1. El huésped dice que quiere cancelar. La API le muestra cuánto se le devuelve según la política que aceptó, con los botones "Sí, cancelar" y "No, la dejo".
+2. Si confirma en el mensaje siguiente, la API cancela igual que el panel: libera las noches aquí y en Smoobu y anota la devolución. Si responde otra cosa, hay que mostrarle la cancelación de nuevo. Si entre una cosa y otra cambió el valor (porque cambió el día), se le muestra el nuevo antes de cancelar.
+3. Le llega el enlace a `/devolucion` para dar su cuenta, y al equipo una nota privada en Chatwoot. La plata no sale sola: el anfitrión aprueba la devolución en el panel.
+
+Las reservas de Airbnb, Booking, Expedia, de la página o de otro chat, y las estadías que ya empezaron, las ve una persona.
+
+El modelo se pega de un emoji (😊) y lo pone en todos los mensajes. Además de pedirle que casi no los use, la API le quita los que ya usó en sus últimos 3 mensajes.
+
+El bot le pasa el chat a una persona si el huésped lo pide, si quiere cambiar fechas, si pregunta algo que no sabe o si algo falla. En Chatwoot el chat queda "Abierto", con una nota de lo que se habló, y el bot deja de responder. Para devolvérselo, se marca como "Pendiente".
 
 Lo que el bot sabe de las cabañas está en `api/src/bot/instrucciones.ts`. Para hablar con él sin Chatwoot: se prende la API (`npm run dev` en `api/`) y, en otra terminal, `node --env-file=.dev.vars pruebas/bot.ts`. Después de cambiar las instrucciones o el modelo, `pruebas/examen.ts` le hace 16 preguntas difíciles y dice cuáles contestó mal. Con `todos` al final, compara los modelos de `api/src/bot/modelo.ts`.
 

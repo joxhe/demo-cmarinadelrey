@@ -75,6 +75,30 @@ export async function enlaceDePago(env: Env, p: DatosPago): Promise<string> {
   return url.toString()
 }
 
+/**
+ * Firma del enlace corto de pago (`/pagar?r=MDR-7K3P9Q-3fa9c2e1b7d4`). Sin ella,
+ * quien adivinara un código podría abrir el pago de otro huésped, que trae su
+ * nombre, correo y celular. Usa el secreto de integridad, que nunca sale de la
+ * API, con una etiqueta propia para no confundirse con la firma que pide Wompi.
+ */
+export async function firmaDeEnlace(env: Env, codigo: string): Promise<string> {
+  const llave = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(env.WOMPI_INTEGRITY_SECRET),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  )
+  const firma = await crypto.subtle.sign('HMAC', llave, new TextEncoder().encode(`enlace-de-pago:${codigo}`))
+  // 12 caracteres (48 bits) bastan: cada intento de adivinar es una consulta a la API.
+  return Array.from(new Uint8Array(firma).slice(0, 6), (b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+/** True si la firma corresponde al código. */
+export async function firmaDeEnlaceValida(env: Env, codigo: string, firma: string): Promise<boolean> {
+  return mismoTexto(await firmaDeEnlace(env, codigo), firma)
+}
+
 /** Le pregunta a Wompi cómo quedó una transacción. Null si no existe. */
 export async function consultarTransaccion(env: Env, id: string): Promise<Transaccion | null> {
   const llave = env.WOMPI_PRIVATE_KEY

@@ -23,6 +23,8 @@ async function charlar() {
       const r = await ensayar(texto, memoria)
       memoria = r.memoria
       console.log(`\nBot (${Math.round((Date.now() - inicio) / 1000)} s): ${r.mensaje}\n`)
+      // En Chatwoot salen como botones; aquí se responden escribiendo el texto.
+      if (r.botones) console.log(`[Botones: ${r.botones.join(' | ')}]\n`)
       if (r.pasar) {
         console.log(`[El chat pasa a una persona. Motivo: ${r.pasar.motivo}]`)
         console.log(`[Nota para el equipo: ${r.pasar.resumen}]`)

@@ -32,6 +32,31 @@ async function pedir(env: Env, id: string, ruta: string, cuerpo?: object): Promi
 export const mandarMensaje = (env: Env, id: string, texto: string) =>
   pedir(env, id, '/messages', { content: texto, message_type: 'outgoing' })
 
+/**
+ * Le escribe al huésped con botones de respuesta debajo del último párrafo. Lo
+ * demás va antes, en otro mensaje: WhatsApp no deja más de 1.024 letras en un
+ * mensaje con botones. En WhatsApp, tocar uno llega como un mensaje del huésped;
+ * en la página, como un cambio de este mensaje (ver `leerAviso` en bot/atender.ts).
+ */
+export async function mandarConBotones(env: Env, id: string, texto: string, botones: string[]) {
+  const corte = texto.lastIndexOf('\n\n')
+  if (corte !== -1) await mandarMensaje(env, id, texto.slice(0, corte))
+  const pregunta = corte === -1 ? texto : texto.slice(corte + 2)
+  try {
+    await pedir(env, id, '/messages', {
+      content: pregunta,
+      message_type: 'outgoing',
+      content_type: 'input_select',
+      content_attributes: { items: botones.map((b) => ({ title: b, value: b })) },
+    })
+  } catch (error) {
+    // Lo primero ya se mandó: si esto falla, se reintentaría todo y saldría repetido.
+    // Sin botones, el huésped igual puede responder escribiendo.
+    console.error(`Chatwoot no aceptó los botones en ${id}. Va la pregunta sin botones.`, error)
+    await mandarMensaje(env, id, pregunta)
+  }
+}
+
 /** Deja una nota que solo ve el equipo. */
 export const mandarNota = (env: Env, id: string, texto: string) =>
   pedir(env, id, '/messages', { content: texto, message_type: 'outgoing', private: true })

@@ -23,6 +23,7 @@ import {
   type Canal,
   type ReservaSmoobu,
 } from './smoobu.ts'
+import type { Canal as CanalDelChat } from './reservas.ts'
 import { CRUCE_DE_RESERVAS, type ClienteSupabase } from './supabase.ts'
 
 /** Código de Postgres cuando ya existe una fila con ese valor único. */
@@ -262,6 +263,19 @@ async function reservasQueCruzan(env: Env, cabanaSmoobuId: number, llegada: stri
 }
 
 /**
+ * Para la nota de Smoobu. Allá todas salen como "Reserva directa", que es lo que
+ * son: no pasaron por Airbnb, Booking ni Expedia.
+ */
+const DESDE_UN_CHAT: Record<CanalDelChat, string> = {
+  web: 'hecha en el chat de la página',
+  whatsapp: 'hecha por WhatsApp',
+  instagram: 'hecha por Instagram',
+  facebook: 'hecha por Facebook',
+}
+const deDonde = (chat: CanalDelChat | undefined) =>
+  (chat && DESDE_UN_CHAT[chat]) ?? 'hecha en la página'
+
+/**
  * Crea en Smoobu una reserva confirmada de nuestra base de datos, para que
  * bloquee los demás canales. Si ya está allá, no hace nada. Devuelve el
  * problema que haya que revisar a mano, o null.
@@ -269,7 +283,7 @@ async function reservasQueCruzan(env: Env, cabanaSmoobuId: number, llegada: stri
 export async function subirReserva(env: Env, supabase: ClienteSupabase, reservaId: string): Promise<string | null> {
   const { data, error } = await supabase
     .from('reservas')
-    .select(`${CAMPOS}, anticipo, contactos ( nombre, correo, telefono )`)
+    .select(`${CAMPOS}, anticipo, contactos ( nombre, correo, telefono ), conversaciones ( canal )`)
     .eq('id', reservaId)
     .maybeSingle()
   if (error) throw new Error(`No se pudo leer la reserva ${reservaId}: ${error.message}`)
@@ -277,6 +291,8 @@ export async function subirReserva(env: Env, supabase: ClienteSupabase, reservaI
     | (Fila & {
         anticipo: number | null
         contactos: { nombre: string | null; correo: string | null; telefono: string | null } | null
+        /** El chat donde se hizo. Null si se hizo en el formulario de la página. */
+        conversaciones: { canal: CanalDelChat } | null
       })
     | null
   if (!r || r.smoobu_id || r.estado !== 'confirmada') return null
@@ -302,7 +318,7 @@ export async function subirReserva(env: Env, supabase: ClienteSupabase, reservaI
       total: r.total ?? 0,
       anticipo: r.anticipo ?? 0,
       nota: [
-        r.codigo ? `Reserva ${r.codigo} de la página.` : 'Reserva de ejemplo.',
+        r.codigo ? `Reserva ${r.codigo} ${deDonde(r.conversaciones?.canal)}.` : 'Reserva de ejemplo.',
         r.canal === 'directa' ? '' : marcaCanal(r.canal),
         marcaReserva(r.id),
       ]
