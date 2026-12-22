@@ -4,16 +4,16 @@ import type { Devolucion, Paso } from "./api";
 /** Todo lo que ha pasado con una devolución y quién lo hizo. */
 export default function Historial({ d }: { d: Devolucion }) {
   return (
-    <details className="mt-3 text-sm">
-      <summary className="w-fit cursor-pointer font-medium text-slate-600 hover:text-slate-900">
+    <details className="mt-3">
+      <summary className="flex min-h-11 w-fit items-center font-semibold text-mar underline underline-offset-3 hover:text-tinta">
         Historial
       </summary>
-      <ol className="mt-2 space-y-2 border-l-2 border-slate-200 pl-4">
+      <ol className="mt-2 space-y-2 border-l-[3px] border-linea pl-4">
         {d.historial.map((p, i) => (
           // Los pasos solo se agregan al final, así que el número no cambia.
           <li key={i}>
-            <p className="wrap-anywhere text-slate-800">{contar(p, d.motivo)}</p>
-            <p className="text-xs text-slate-500">{mostrarFechaHora(p.fecha)}</p>
+            <p className="wrap-anywhere text-tinta">{contar(p, d.motivo)}</p>
+            <p className="chico">{mostrarFechaHora(p.fecha)}</p>
           </li>
         ))}
       </ol>

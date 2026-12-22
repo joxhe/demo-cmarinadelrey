@@ -1,22 +1,32 @@
 "use client";
 
-import { useEffect, useState, type ComponentProps, type FormEvent } from "react";
-import { pesos } from "@/lib/formato";
+import { useId, useState, type ComponentProps, type FormEvent, type RefObject } from "react";
+import { Aviso } from "@/components/base/Aviso";
+import { useIdioma } from "@/components/sitio/IdiomaDeLaPagina";
+import { mensajeDeError, SIN_CONEXION } from "@/lib/errores";
+import { recordarIdioma } from "@/lib/idiomas";
+import { ES_DEMO, MINUTOS_APARTADO } from "@/lib/negocio";
+import { ordenarPolitica } from "@/lib/politica";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL;
-/** Debe coincidir con MINUTOS_APARTADO de la API. */
-const MINUTOS_APARTADO = 15;
 
 type Props = {
+  visible: boolean;
+  /** Recibe el foco cuando se llega a este paso. */
+  titulo: RefObject<HTMLHeadingElement | null>;
   llegada: string;
   salida: string;
   huespedes: number;
+  cabanaId: number;
   anticipo: number;
-  cabanasLibres: { id: number; nombre: string }[];
   politicaCancelacion: string[];
-  /** Mientras se recalcula la cotización no se puede enviar. */
-  deshabilitado: boolean;
-  alOcuparse: () => void;
+  /** Se mandaron los datos: se está apartando la cabaña. */
+  alApartar: () => void;
+  alFallar: () => void;
+  /** Quedó apartada: ya sale para Wompi. */
+  alIrAPagar: (url: string) => void;
+  /** Otra reserva ganó esas noches. */
+  alOcuparse: (mensaje: string) => void;
 };
 
 /**
@@ -24,37 +34,30 @@ type Props = {
  * cabaña y el navegador se va al checkout de Wompi a pagar el anticipo.
  */
 export default function FormularioReserva({
+  visible,
+  titulo,
   llegada,
   salida,
   huespedes,
+  cabanaId,
   anticipo,
-  cabanasLibres,
   politicaCancelacion,
-  deshabilitado,
+  alApartar,
+  alFallar,
+  alIrAPagar,
   alOcuparse,
 }: Props) {
-  const [cabanaId, setCabanaId] = useState<number | undefined>();
+  const { idioma, t, f } = useIdioma();
   const [enviando, setEnviando] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  // Si la cabaña escogida ya no está en la lista (cambiaron las fechas), se toma la primera.
-  const escogida = cabanasLibres.some((c) => c.id === cabanaId) ? cabanaId : cabanasLibres[0]?.id;
-
-  // Si el huésped vuelve desde Wompi con el botón Atrás, el navegador puede
-  // restaurar la página tal cual quedó: con el botón en "Apartando…".
-  useEffect(() => {
-    const alVolver = (e: PageTransitionEvent) => {
-      if (e.persisted) setEnviando(false);
-    };
-    window.addEventListener("pageshow", alVolver);
-    return () => window.removeEventListener("pageshow", alVolver);
-  }, []);
+  const politica = ordenarPolitica(politicaCancelacion, idioma);
 
   async function enviar(evento: FormEvent<HTMLFormElement>) {
     evento.preventDefault();
     const campos = new FormData(evento.currentTarget);
     setEnviando(true);
     setError(null);
+    alApartar();
     try {
       const respuesta = await fetch(`${API_URL}/reservas`, {
         method: "POST",
@@ -63,7 +66,7 @@ export default function FormularioReserva({
           llegada,
           salida,
           huespedes,
-          cabanaId: escogida,
+          cabanaId,
           nombre: campos.get("nombre"),
           telefono: campos.get("telefono"),
           correo: campos.get("correo"),
@@ -72,114 +75,170 @@ export default function FormularioReserva({
         }),
       });
       const datos = await respuesta.json();
+      setEnviando(false);
       if (respuesta.ok) {
-        // Al checkout de Wompi. El botón sigue deshabilitado mientras carga.
+        // Wompi siempre regresa a /pago: así se sabe en qué idioma venía.
+        recordarIdioma(idioma);
+        alIrAPagar(datos.urlPago);
         window.location.assign(datos.urlPago);
         return;
       }
-      setError(typeof datos.error === "string" ? datos.error : "Revisa los datos e intenta de nuevo.");
-      if (respuesta.status === 409) alOcuparse();
+      const mensaje = mensajeDeError(
+        datos,
+        idioma,
+        t("Revisa los datos e intenta de nuevo.", "Check your details and try again."),
+      );
+      if (respuesta.status === 409) {
+        alOcuparse(mensaje);
+        return;
+      }
+      setError(mensaje);
     } catch {
-      setError("No se pudo conectar con el sistema de reservas.");
+      setEnviando(false);
+      setError(SIN_CONEXION[idioma]);
     }
-    setEnviando(false);
+    alFallar();
   }
 
   return (
-    <form onSubmit={enviar} className="mt-3 space-y-4">
-      {cabanasLibres.length > 1 && (
-        <fieldset>
-          <legend className="sr-only">Cabaña</legend>
-          <div className="flex flex-wrap gap-2">
-            {cabanasLibres.map((c) => (
-              <label
-                key={c.id}
-                className="cursor-pointer rounded-full border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-700 has-checked:border-teal-700 has-checked:bg-teal-50 has-checked:font-semibold has-checked:text-teal-800 has-focus-visible:ring-2 has-focus-visible:ring-teal-600"
-              >
-                <input
-                  type="radio"
-                  name="cabana"
-                  value={c.id}
-                  checked={escogida === c.id}
-                  onChange={() => setCabanaId(c.id)}
-                  className="sr-only"
-                />
-                {c.nombre}
-              </label>
-            ))}
-          </div>
-        </fieldset>
-      )}
-
-      <div className="grid gap-3 sm:grid-cols-2">
-        <Campo etiqueta="Nombre completo" name="nombre" autoComplete="name" required minLength={2} />
+    <form onSubmit={enviar} className={visible ? "flex flex-col gap-7" : "hidden"}>
+      <div className="flex flex-col gap-1.5">
+        <h2 ref={visible ? titulo : undefined} tabIndex={-1} className="scroll-mt-32">
+          {t("¿A nombre de quién?", "Who is the booking for?")}
+        </h2>
+        <p>
+          {t(
+            "A este celular y correo te llega la confirmación.",
+            "We send the confirmation to this phone and email.",
+          )}
+        </p>
+      </div>
+      <div className="campos">
         <Campo
-          etiqueta="Celular (WhatsApp)"
+          className="campo-ancho"
+          etiqueta={t("Nombre completo", "Full name")}
+          name="nombre"
+          autoComplete="name"
+          required
+          minLength={2}
+          maxLength={120}
+        />
+        <Campo
+          etiqueta={t("Celular (WhatsApp)", "Phone (WhatsApp)")}
           name="telefono"
           type="tel"
           autoComplete="tel"
-          placeholder="300 123 4567"
+          placeholder={t("300 123 4567", "+1 555 123 4567")}
+          ayuda={t("Si no es de Colombia, empieza con + y el código del país.", "Start with + and your country code.")}
           required
         />
-        <div className="sm:col-span-2">
-          <Campo etiqueta="Correo" name="correo" type="email" autoComplete="email" required />
-        </div>
+        <Campo
+          etiqueta={t("Correo", "Email")}
+          name="correo"
+          type="email"
+          autoComplete="email"
+          placeholder={t("nombre@correo.com", "name@email.com")}
+          required
+        />
       </div>
 
-      <div className="rounded-lg border border-slate-200 bg-white p-4 text-sm text-slate-600">
-        <h3 className="font-medium text-slate-900">Si tienes que cancelar</h3>
-        <ul className="mt-2 list-disc space-y-1 pl-5">
-          {politicaCancelacion.map((frase) => (
-            <li key={frase}>{frase}</li>
-          ))}
-        </ul>
-        <label className="mt-3 flex gap-2 text-slate-700">
-          <input type="checkbox" name="aceptaPolitica" value="si" required className="mt-1 accent-teal-700" />
-          <span>Leí y acepto la política de cancelación.</span>
+      <div className="politica">
+        <h3>{t("Si tienes que cancelar", "If you have to cancel")}</h3>
+        {politica.reglas.length > 0 && (
+          <dl>
+            {politica.reglas.map((r) => (
+              <div key={r.cuando}>
+                <dt>{r.cuando}</dt>
+                <dd>{r.que}</dd>
+              </div>
+            ))}
+          </dl>
+        )}
+        {politica.notas.map((n) => (
+          <p key={n.texto} className="chico" lang={n.idioma}>
+            {n.texto}
+          </p>
+        ))}
+      </div>
+
+      <div className="flex flex-col gap-2.5">
+        <label className="casilla">
+          <input type="checkbox" name="aceptaPolitica" value="si" required />
+          <span>
+            {t(
+              "Leí y acepto la política de cancelación.",
+              "I have read and accept the cancellation policy.",
+            )}
+          </span>
+        </label>
+        <label className="casilla">
+          <input type="checkbox" name="aceptaDatos" value="si" required />
+          <span>
+            {t(
+              "Autorizo a Cabañas Marina del Rey a usar mis datos para gestionar mi reserva, según la Ley 1581 de 2012.",
+              "I authorize Cabañas Marina del Rey to use my data to manage my booking, under Colombian Law 1581 of 2012.",
+            )}
+          </span>
         </label>
       </div>
 
-      <label className="flex gap-2 text-sm text-slate-600">
-        <input type="checkbox" name="aceptaDatos" value="si" required className="mt-1 accent-teal-700" />
-        <span>
-          Autorizo a Cabañas Marina del Rey a usar mis datos para gestionar mi reserva, según la Ley
-          1581 de 2012.
-        </span>
-      </label>
+      {error && (
+        <Aviso tono="mal" titulo={t("No pudimos apartar la cabaña", "We could not hold the cabin")}>
+          <p>{error}</p>
+        </Aviso>
+      )}
 
-      {error && <p className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}
-
-      <button
-        type="submit"
-        disabled={enviando || deshabilitado || escogida === undefined}
-        className="w-full rounded-full bg-teal-700 px-5 py-3 font-semibold text-white hover:bg-teal-800 disabled:opacity-60"
-      >
-        {enviando ? "Apartando la cabaña…" : `Apartar y pagar ${pesos.format(anticipo)}`}
-      </button>
-      <p className="text-center text-xs text-slate-500">
-        La cabaña queda apartada {MINUTOS_APARTADO} minutos mientras pagas en Wompi. El saldo se paga
-        al llegar.
-      </p>
-
-      <div className="rounded-lg bg-amber-50 p-3 text-xs text-amber-900">
-        <p className="font-semibold">Pagos de prueba</p>
-        <p className="mt-1">
-          Aprobado: tarjeta 4242 4242 4242 4242 (cualquier fecha futura y CVC) o Nequi 3991111111.
+      <div className="flex flex-col items-start gap-2.5">
+        <button type="submit" disabled={enviando} className="btn btn-sol btn-grande btn-ancho-celular">
+          {t(`Apartar y pagar ${f.dinero(anticipo)}`, `Hold and pay ${f.dinero(anticipo)}`)}
+        </button>
+        <p className="chico">
+          {t(
+            `La cabaña queda apartada ${MINUTOS_APARTADO} minutos mientras pagas en Wompi con tarjeta, Nequi o PSE.`,
+            `We hold the cabin for ${MINUTOS_APARTADO} minutes while you pay on Wompi by card, Nequi or PSE.`,
+          )}
         </p>
-        <p>Rechazado: tarjeta 4111 1111 1111 1111 o Nequi 3992222222.</p>
       </div>
+
+      {ES_DEMO && (
+        <div className="politica gap-1 text-[15px]">
+          <p>
+            <b>{t("Pagos de prueba", "Test payments")}</b>
+          </p>
+          <p>
+            {t(
+              "Aprobado: tarjeta 4242 4242 4242 4242 (cualquier fecha futura y CVC) o Nequi 3991111111.",
+              "Approved: card 4242 4242 4242 4242 (any future date and CVC) or Nequi 3991111111.",
+            )}
+          </p>
+          <p>
+            {t(
+              "Rechazado: tarjeta 4111 1111 1111 1111 o Nequi 3992222222.",
+              "Declined: card 4111 1111 1111 1111 or Nequi 3992222222.",
+            )}
+          </p>
+        </div>
+      )}
     </form>
   );
 }
 
-function Campo({ etiqueta, ...props }: { etiqueta: string } & ComponentProps<"input">) {
+export function Campo({
+  etiqueta,
+  ayuda,
+  className = "",
+  ...props
+}: { etiqueta: string; ayuda?: string } & ComponentProps<"input">) {
+  const id = useId();
   return (
-    <label className="block text-sm">
-      <span className="font-medium text-slate-700">{etiqueta}</span>
-      <input
-        {...props}
-        className="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-900 outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-600/30"
-      />
+    <label className={`campo ${className}`}>
+      <span>{etiqueta}</span>
+      <input {...props} aria-describedby={ayuda ? id : undefined} />
+      {ayuda && (
+        <span id={id} className="ayuda">
+          {ayuda}
+        </span>
+      )}
     </label>
   );
 }

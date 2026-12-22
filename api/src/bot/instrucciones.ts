@@ -15,7 +15,7 @@ export const HORARIO = { abre: 8, cierra: 21, texto: 'de 8:00 a. m. a 9:00 p. m.
 const INFORMACION = `
 - Son 6 cabañas iguales, frente al mar, en Coveñas (Sucre, Colombia). Dirección: Calle 10 # 4-1692, sector La Marta.
 - En cada una caben máximo 6 personas. Tienen 2 habitaciones, cada una con su baño, aire acondicionado y TV.
-- Hay playa, zona de BBQ para asados y parqueadero privado con vigilancia las 24 horas.
+- Hay playa, piscina junto al mar y parqueadero privado con vigilancia las 24 horas. No hay zona de BBQ.
 - El precio es por cabaña y por noche, no por persona. Depende de la temporada y de si son hasta 4 personas, o 5 o 6.
 - Para reservar se paga en línea un anticipo del 30 %. El resto se paga al llegar.
 - El equipo atiende por chat ${HORARIO.texto}

@@ -65,18 +65,18 @@ export default function Cancelar({
       }}
       onClose={alCerrar}
       aria-labelledby="titulo-cancelar"
-      className="m-auto w-full max-w-md rounded-2xl bg-white p-6 text-slate-900 shadow-xl backdrop:bg-slate-900/50"
+      className="m-auto w-[calc(100%-32px)] max-w-md rounded-md bg-white p-6 text-tinta backdrop:bg-tinta/60"
     >
-      <h2 id="titulo-cancelar" className="text-lg font-semibold">
+      <h2 id="titulo-cancelar" className="text-[26px]">
         Cancelar {reserva.codigo}
       </h2>
-      <p className="mt-1 text-sm text-slate-600">
+      <p className="mt-1 chico">
         {reserva.huesped} · {reserva.cabana} · {mostrarFecha(reserva.llegada)} a{" "}
         {mostrarFecha(reserva.salida)}
       </p>
 
       <fieldset className="mt-5" disabled={cancelando}>
-        <legend className="text-sm font-medium">¿Quién cancela?</legend>
+        <legend className="font-semibold">¿Quién cancela?</legend>
         <div className="mt-2 flex flex-wrap gap-2">
           {(
             [
@@ -86,7 +86,7 @@ export default function Cancelar({
           ).map(([valor, texto]) => (
             <label
               key={valor}
-              className="cursor-pointer rounded-full border border-slate-300 px-4 py-2 text-sm has-checked:border-teal-700 has-checked:bg-teal-50 has-checked:font-semibold has-checked:text-teal-800 has-focus-visible:ring-2 has-focus-visible:ring-teal-600"
+              className="flex min-h-11 items-center rounded-md border-[1.5px] border-borde px-4 font-medium has-checked:border-tinta has-checked:bg-manta has-checked:shadow-[inset_0_0_0_1.5px_var(--color-tinta)] has-focus-visible:outline-3 has-focus-visible:outline-offset-2 has-focus-visible:outline-mar"
             >
               <input
                 type="radio"
@@ -102,11 +102,11 @@ export default function Cancelar({
       </fieldset>
 
       <div className="mt-5 min-h-20" aria-live="polite">
-        {quien && !calculo && !error && <p className="text-sm text-slate-500">Calculando…</p>}
+        {quien && !calculo && !error && <p className="chico">Calculando…</p>}
         {calculo &&
           (calculo.valor > 0 ? (
-            <div className="rounded-lg bg-slate-50 p-4 text-sm text-slate-700">
-              <p className="text-2xl font-semibold text-slate-900 tabular-nums">
+            <div className="rounded-md bg-cal p-4">
+              <p className="num text-[26px] leading-tight font-bold">
                 {pesos.format(calculo.valor)}
               </p>
               <p className="mt-1">
@@ -115,7 +115,7 @@ export default function Cancelar({
               </p>
             </div>
           ) : (
-            <p className="rounded-lg bg-slate-50 p-4 text-sm text-slate-700">
+            <p className="rounded-md bg-cal p-4">
               No hay devolución, {MOTIVOS[calculo.motivo]}.
             </p>
           ))}

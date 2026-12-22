@@ -1,20 +1,79 @@
 @import "tailwindcss";
+@import "./marina.css";
 
-/* Por ahora la demo usa solo el tema claro. El diseño final viene con el rediseño de la página. */
-:root {
-  --background: #f8fafc;
-  --foreground: #0f172a;
+/*
+ * Identidad de Cabañas Marina del Rey. De aquí salen los colores y las letras,
+ * también como clases de Tailwind: `text-tinta`, `bg-sol`, `font-titulo`…
+ */
+@theme static {
+  --color-tinta: #0e3442; /* texto, títulos y las secciones oscuras */
+  --color-tinta2: #4a5f68; /* texto secundario */
+  --color-noche: #0b2a35; /* el pie de página */
+  --color-mar: #0a6675; /* enlaces, foco y chat */
+  --color-sol: #e2a532; /* la acción principal: el dorado de la corona del logo */
+  --color-sol2: #cf9420;
+  --color-sol-claro: #f2c66d; /* detalles sobre fondo oscuro */
+  --color-cal: #f4f8f8; /* fondos suaves */
+  --color-arena: #f5efe4; /* las secciones que se alternan */
+  --color-arena2: #faf8f3; /* el fondo de reservar */
+  --color-piscina: #d3efee;
+  --color-manta: #fff0d0; /* las noches del huésped */
+  --color-palma: #1f6b45; /* salió bien */
+  --color-palma2: #e0f1e7;
+  --color-ixora: #b0301d; /* algo falló */
+  --color-ixora2: #fbe8e3;
+  --color-linea: #e3ded3;
+  --color-borde: #738a91;
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --font-sans: var(--font-karla), system-ui, sans-serif;
+  --font-titulo: var(--font-playfair), Georgia, serif;
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: var(--font-geist-sans), Arial, Helvetica, sans-serif;
+@layer base {
+  html {
+    background: #fff;
+    color: var(--color-tinta);
+    -webkit-text-size-adjust: 100%;
+    scroll-padding-top: 24px;
+  }
+  body {
+    font-size: 17px;
+    line-height: 1.6;
+  }
+  h1,
+  h2 {
+    font-family: var(--font-playfair), Georgia, serif;
+    font-weight: 600;
+    line-height: 1.12;
+    text-wrap: balance;
+  }
+  h1 {
+    font-size: clamp(36px, 4.6vw, 60px);
+    letter-spacing: -0.01em;
+  }
+  h2 {
+    font-size: clamp(28px, 3.2vw, 42px);
+  }
+  /* Los títulos chicos van en la letra del texto: se leen mejor en tarjetas y listas. */
+  h3 {
+    font-weight: 700;
+    font-size: 20px;
+    line-height: 1.3;
+    text-wrap: balance;
+  }
+  :focus-visible {
+    outline: 3px solid var(--color-mar);
+    outline-offset: 3px;
+  }
+  /* El título de cada paso recibe el foco para que el lector de pantalla lo lea. */
+  [tabindex="-1"]:focus-visible {
+    outline: none;
+  }
+  button:not(:disabled),
+  summary,
+  label:has(input[type="checkbox"], input[type="radio"]) {
+    cursor: pointer;
+  }
 }

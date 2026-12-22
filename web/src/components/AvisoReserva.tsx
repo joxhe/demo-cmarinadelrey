@@ -1,6 +1,12 @@
+"use client";
+
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { mostrarFecha, pesos } from "@/lib/formato";
+import { EnGoogleMaps } from "@/components/base/Mapa";
+import { useIdioma } from "@/components/sitio/IdiomaDeLaPagina";
+import { cuantasNoches } from "@/lib/fechas";
+import { nombreCabana } from "@/lib/idiomas";
+import { DIRECCION, PORCENTAJE_ANTICIPO } from "@/lib/negocio";
 
 /** Lo que la API deja ver de una reserva (sin datos de contacto). */
 export type ReservaPublica = {
@@ -16,30 +22,7 @@ export type ReservaPublica = {
   apartadaHasta: string | null;
 };
 
-const TONOS = {
-  exito: "border-emerald-200 bg-emerald-50 text-emerald-950",
-  atencion: "border-amber-200 bg-amber-50 text-amber-950",
-  error: "border-red-200 bg-red-50 text-red-950",
-  neutro: "border-slate-200 bg-white text-slate-900",
-};
-
-export function Aviso({
-  tono,
-  titulo,
-  children,
-}: {
-  tono: keyof typeof TONOS;
-  titulo: string;
-  children?: ReactNode;
-}) {
-  return (
-    <section className={`rounded-2xl border p-6 shadow-sm ${TONOS[tono]}`} aria-live="polite">
-      <h1 className="text-xl font-semibold">{titulo}</h1>
-      {children && <div className="mt-3 text-sm leading-relaxed">{children}</div>}
-    </section>
-  );
-}
-
+/** La reserva como un recibo: fechas, cabaña, código y plata. */
 export function Detalle({
   reserva,
   anticipoPagado = false,
@@ -47,53 +30,89 @@ export function Detalle({
   reserva: ReservaPublica;
   anticipoPagado?: boolean;
 }) {
-  const filas: [string, string][] = [
-    ["Código", reserva.codigo],
-    ["Cabaña", reserva.cabana ?? "—"],
-    ["Llegada", mostrarFecha(reserva.llegada)],
-    ["Salida", mostrarFecha(reserva.salida)],
-    ["Huéspedes", String(reserva.huespedes)],
-    ["Total", pesos.format(reserva.total)],
-    [anticipoPagado ? "Anticipo pagado" : "Anticipo", pesos.format(reserva.anticipo)],
-    ["Saldo al llegar", pesos.format(reserva.saldo)],
-  ];
+  const { idioma, t, f } = useIdioma();
+  // El porcentaje es el de esta reserva, aunque después cambie el de las nuevas.
+  const porcentaje = Math.round((reserva.anticipo / reserva.total) * 100) || PORCENTAJE_ANTICIPO;
   return (
-    <dl className="mt-5 divide-y divide-black/10 rounded-xl bg-white/70 px-4 text-slate-700">
-      {filas.map(([nombre, valor]) => (
-        <div key={nombre} className="flex justify-between gap-4 py-2">
-          <dt>{nombre}</dt>
-          <dd className="font-medium text-slate-900">{valor}</dd>
+    <section className="recibo" aria-label={t("Tu reserva", "Your booking")}>
+      <div className="manta" />
+      <div className="recibo-dentro">
+        <div>
+          <p className="recibo-titulo">{f.estadia(reserva.llegada, reserva.salida)}</p>
+          <p className="chico">
+            {reserva.cabana && `${nombreCabana(reserva.cabana, idioma)}, `}
+            {f.noches(cuantasNoches(reserva.llegada, reserva.salida))}, {f.huespedes(reserva.huespedes)}.{" "}
+            {t("Código", "Code")} <b className="whitespace-nowrap">{reserva.codigo}</b>
+          </p>
         </div>
-      ))}
-    </dl>
+        <p className="fila">
+          <span>Total</span>
+          <span>{f.dinero(reserva.total)}</span>
+        </p>
+        <p className="fila fila-total">
+          <span>
+            {anticipoPagado
+              ? t(`Ya pagaste (${porcentaje}\u00a0%)`, `You paid (${porcentaje}%)`)
+              : t(`Anticipo (${porcentaje}\u00a0%)`, `Deposit (${porcentaje}%)`)}
+          </span>
+          <span>{f.dinero(reserva.anticipo)}</span>
+        </p>
+        <p className="fila">
+          <span>{t("Pagas al llegar", "You pay on arrival")}</span>
+          <span>{f.dinero(reserva.saldo)}</span>
+        </p>
+      </div>
+    </section>
   );
 }
 
-export function VolverACotizar() {
+export function VolverAReservar({ children }: { children?: ReactNode }) {
+  const { t, ruta } = useIdioma();
   return (
-    <Link
-      href="/"
-      className="mt-4 inline-block rounded-full bg-teal-700 px-5 py-2.5 font-semibold text-white hover:bg-teal-800"
-    >
-      Volver a cotizar
+    <Link href={ruta("/reservar")} className="btn btn-sol">
+      {children ?? t("Reservar otras fechas", "Book other dates")}
     </Link>
   );
 }
 
-/** Para las reservas pagadas: el registro de huéspedes que pide la TRA. */
-export function IrAlRegistro({ enlace }: { enlace: string }) {
+/** El botón del registro de huéspedes que pide la TRA, para las reservas pagadas. */
+export function BotonRegistro({ enlace }: { enlace: string }) {
+  const { t, ruta } = useIdioma();
   return (
-    <div className="mt-5 rounded-xl bg-white/70 p-4 text-slate-700">
-      <p className="font-medium text-slate-900">Siguiente paso: registra a los huéspedes</p>
-      <p className="mt-1">
-        La ley pide registrar a todos los que se alojan. Hazlo ahora y no tienes que hacerlo al llegar.
+    // Va con <a>, y no con <Link>, para que la página cargue de cero y el chat no
+    // quede prendido en la del registro (ver ChatDeLaPagina).
+    <a href={`${ruta("/registro")}?r=${encodeURIComponent(enlace)}`} className="btn btn-sol">
+      {t("Registrar a los huéspedes", "Register the guests")}
+    </a>
+  );
+}
+
+/** Qué sigue cuando la reserva ya está pagada. */
+export function AntesDeLlegar({ conRegistro }: { conRegistro: boolean }) {
+  const { idioma, t } = useIdioma();
+  return (
+    <section className="flex flex-col gap-2">
+      <h2>{t("Antes de llegar", "Before you arrive")}</h2>
+      {conRegistro && (
+        <p>
+          {t(
+            "La ley pide registrar a cada persona que se queda, también a los niños. Toma unos minutos y lo puedes corregir hasta las 8:00\u00a0p.\u00a0m. del día que llegas.",
+            "Colombian law requires registering everyone who stays, children included. It takes a few minutes, and you can edit it until 8:00 pm on the day you arrive.",
+          )}
+        </p>
+      )}
+      <p>
+        {t("Llegas a la", "The address is")} {DIRECCION}, Coveñas. <EnGoogleMaps idioma={idioma} />
       </p>
-      <Link
-        href={`/registro?r=${encodeURIComponent(enlace)}`}
-        className="mt-3 inline-block rounded-full bg-teal-700 px-5 py-2.5 font-semibold text-white hover:bg-teal-800"
-      >
-        Registrar a los huéspedes
-      </Link>
-    </div>
+    </section>
+  );
+}
+
+/** Falta NEXT_PUBLIC_API_URL: solo le pasa a quien está programando. */
+export function FaltaConfiguracion() {
+  return (
+    <p className="aviso aviso-mal block" role="alert">
+      Falta configurar <code>NEXT_PUBLIC_API_URL</code> en <code>web/.env.local</code>.
+    </p>
   );
 }

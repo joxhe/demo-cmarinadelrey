@@ -4,7 +4,7 @@ Demo del sistema de reservas de Cabañas Marina del Rey: página con calendario 
 
 | Carpeta | Qué es | Cómo se corre |
 |---|---|---|
-| `web/` | Página en Next.js, exportada como sitio estático | `npm run dev` (puerto 3000) |
+| `web/` | Página en Next.js, en español e inglés, exportada como sitio estático ([más](web/README.md)) | `npm run dev` (puerto 3000) |
 | `api/` | API en Hono sobre Cloudflare Workers, con la CLI `cf` | `npm run dev` |
 | `supabase/` | Migraciones de la base de datos | `npx supabase db push --remote` |
 
@@ -58,7 +58,7 @@ Si se vuelven a cargar los datos de prueba (`--include-seed`), primero hay que c
 
 ## Cómo se paga el anticipo
 
-1. El huésped cotiza en la página, escoge la cabaña y deja nombre, celular y correo.
+1. En `/reservar`, el huésped escoge las fechas en el calendario, ve el precio, escoge la cabaña y deja nombre, celular y correo.
 2. `POST /reservas` recalcula el precio y aparta la cabaña 15 minutos. La reserva queda `apartada` con un código (p. ej. `MDR-7K3P9Q`), y el calendario la muestra ocupada.
 3. El huésped paga el 30 % en el checkout de Wompi. Cada intento usa el código más un sufijo como referencia, porque Wompi no acepta referencias repetidas.
 4. Wompi lo devuelve a `/pago?id=<transacción>`. La página llama `GET /pagos/:id`, la API le pregunta a Wompi y, si el pago se aprobó por el monto correcto, la reserva pasa a `confirmada` y se crea en Smoobu.
@@ -97,6 +97,14 @@ Cada paso queda en `devoluciones_historial`: qué pasó, quién lo hizo, cuándo
 **Los giros son simulados** (`mandarGiro` y `consultarGiro` en `api/src/lib/giros.ts`): no se mueve plata, y "llegan" a los 20 segundos. Su referencia empieza por `SIM-` y el panel los marca como "Giro simulado". Para mandarlos de verdad, el anfitrión tiene que activar [Pagos a terceros](https://docs.wompi.co/docs/colombia/introduccion-pagos-a-terceros/) en Wompi. Con llaves de producción (`prv_prod_`) la API no simula: solo deja marcar a mano.
 
 Cuentas de prueba: Nequi `3991111111` llega, `3992222222` la rechaza el banco y `3993333333` no tiene saldo para salir.
+
+## Mi reserva
+
+En `/mi-reserva`, el huésped encuentra su reserva directa con el código y el celular o correo con que reservó (`POST /mi-reserva`, `api/src/lib/mi-reserva.ts`). Ve cómo está, paga si todavía hay tiempo, registra a los huéspedes y sabe cuánto se le devuelve si cancela hoy.
+
+- Si algo no coincide, la respuesta es siempre la misma, sin decir si el código existe.
+- No cancela: lleva a WhatsApp, y lo hace una persona. Así nadie cancela la reserva de otro sabiendo su código y su celular.
+- Por lo mismo, tampoco da el enlace de `/devolucion`, donde se escribe la cuenta a donde va la plata. Ese lo manda el anfitrión.
 
 ## Panel del anfitrión
 

@@ -1,17 +1,22 @@
 "use client";
 
-import { use, useCallback, useEffect, useState, type ComponentProps, type FormEvent, type ReactNode } from "react";
+import { use, useEffect, useEffectEvent, useState, type FormEvent } from "react";
 import { browser } from "react-dom";
-import { Aviso } from "@/components/AvisoReserva";
-import { mostrarFecha, mostrarFechaHora } from "@/lib/formato";
+import { FaltaConfiguracion } from "@/components/AvisoReserva";
+import { Aviso, Cabeza, HojaCargando } from "@/components/base/Aviso";
+import Icono from "@/components/base/Icono";
+import { Lista } from "@/components/EstadoDevolucion";
+import { Campo } from "@/components/FormularioReserva";
+import { BotonWhatsApp } from "@/components/sitio/Chat";
+import { useIdioma } from "@/components/sitio/IdiomaDeLaPagina";
+import { deLaApi, mensajeDeError, SIN_CONEXION } from "@/lib/errores";
+import { nombreCabana } from "@/lib/idiomas";
 import {
   CIUDADES,
-  DOCUMENTOS,
-  MOTIVOS,
   PAISES,
-  PARENTESCOS,
   esExtranjero,
   esMenor,
+  listasDelRegistro,
   type HuespedRegistrado,
   type Motivo,
   type Parentesco,
@@ -19,7 +24,6 @@ import {
 } from "@/lib/registro";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL;
-const SIN_CONEXION = "No se pudo conectar con el sistema de reservas.";
 
 /** Lo que responde la API en /registro/<enlace>. */
 type Vista = {
@@ -118,6 +122,8 @@ export default function RegistroHuespedes() {
   // El enlace está en la dirección de la página, que solo existe en el navegador.
   use(browser("Lee el enlace del registro de la dirección de la página."));
 
+  const { idioma, t, f } = useIdioma();
+  const { documentos, motivos, parentescos } = listasDelRegistro(idioma);
   const [enlace] = useState(() => new URLSearchParams(window.location.search).get("r"));
   const [vista, setVista] = useState<Vista | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -129,14 +135,15 @@ export default function RegistroHuespedes() {
   const [errorAlGuardar, setErrorAlGuardar] = useState<string | null>(null);
 
   /** Lo que dijo la API: el registro guardado y el formulario listo para corregirlo. */
-  const mostrar = useCallback((v: Vista) => {
+  const mostrar = (v: Vista) => {
     setVista(v);
     setMotivo(v.registro?.motivo ?? "");
     setPersonas(personasDe(v));
     setAcepta(false);
     setEditando(false);
     setErrorAlGuardar(null);
-  }, []);
+  };
+  const alAbrir = useEffectEvent(mostrar);
 
   useEffect(() => {
     if (!enlace || !API_URL) return;
@@ -147,76 +154,125 @@ export default function RegistroHuespedes() {
         const datos = await r.json();
         if (cancelado) return;
         if (!r.ok) {
-          setError(typeof datos.error === "string" ? datos.error : "No pudimos abrir el registro.");
+          setError(
+            mensajeDeError(
+              datos,
+              idioma,
+              idioma === "es" ? "No pudimos abrir el registro." : "We could not open the registration.",
+            ),
+          );
           return;
         }
-        mostrar(datos as Vista);
+        alAbrir(datos as Vista);
       } catch {
-        if (!cancelado) setError(SIN_CONEXION);
+        if (!cancelado) setError(SIN_CONEXION[idioma]);
       }
     })();
     return () => {
       cancelado = true;
     };
-  }, [enlace, mostrar]);
+  }, [enlace, idioma]);
 
-  if (!API_URL) {
-    return (
-      <Aviso tono="error" titulo="Falta configuración">
-        Falta configurar <code>NEXT_PUBLIC_API_URL</code> en <code>web/.env.local</code>.
-      </Aviso>
-    );
-  }
+  if (!API_URL) return <FaltaConfiguracion />;
   if (!enlace || error) {
     return (
-      <Aviso tono="error" titulo="No pudimos abrir el registro">
-        <p>{error ?? "Este enlace de registro no es válido. Pídelo de nuevo por el chat."}</p>
-      </Aviso>
+      <>
+        <Cabeza sello="mal" titulo={t("No pudimos abrir el registro", "We could not open the registration")}>
+          <p>
+            {error ??
+              t(
+                "Este enlace de registro no está completo. Ábrelo otra vez desde el mensaje.",
+                "This registration link is not complete. Open it again from the message.",
+              )}
+          </p>
+        </Cabeza>
+        <div className="acciones">
+          {error === SIN_CONEXION[idioma] && (
+            <button type="button" className="btn btn-sol" onClick={() => window.location.reload()}>
+              {t("Intentar otra vez", "Try again")}
+            </button>
+          )}
+          <BotonWhatsApp
+            mensaje={t(
+              "Hola, necesito otra vez el enlace para registrar a los huéspedes.",
+              "Hi, I need a new link to register my guests.",
+            )}
+          >
+            {t("Pedir otro enlace", "Ask for a new link")}
+          </BotonWhatsApp>
+        </div>
+      </>
     );
   }
-  if (!vista) return <Aviso tono="neutro" titulo="Buscando tu reserva…" />;
+  if (!vista) return <HojaCargando texto={t("Buscando tu reserva…", "Finding your booking…")} />;
 
   const { reserva, registro } = vista;
+  const deLaReserva = (
+    <>
+      {reserva.cabana && `${nombreCabana(reserva.cabana, idioma)}, `}
+      {f.estadiaEnFrase(reserva.llegada, reserva.salida)}.{" "}
+      {t("Reserva", "Booking")} <b className="whitespace-nowrap">{reserva.codigo}</b>.
+    </>
+  );
 
   if (vista.estado === "reportado" && registro) {
     return (
-      <Aviso tono="exito" titulo="Tu registro ya está reportado">
-        <DeLaReserva reserva={reserva} />
-        <p className="mt-2">
-          Ya lo enviamos a la Tarjeta de Registro Hotelero (TRA) y no se puede cambiar. Si algo quedó
-          mal, avísanos al llegar.
-        </p>
+      <>
+        <Cabeza sello="ok" titulo={t("El registro ya se reportó", "The registration has been reported")}>
+          <p>
+            {t(
+              "Ya lo enviamos a la Tarjeta de Registro Hotelero (TRA) y no se puede cambiar. Si algo quedó mal, avísanos al llegar.",
+              "We already sent it to the tourism authorities (TRA) and it can no longer be changed. If something is wrong, tell us when you arrive.",
+            )}
+          </p>
+          <p className="chico">{deLaReserva}</p>
+        </Cabeza>
         <ListaDeHuespedes huespedes={registro.huespedes} />
-      </Aviso>
+      </>
     );
   }
   if (vista.estado !== "abierto") {
     return (
-      <Aviso tono="atencion" titulo="Este registro no está disponible">
-        <DeLaReserva reserva={reserva} />
-        <p className="mt-2">{vista.cerrado}</p>
-      </Aviso>
+      <>
+        <Cabeza sello="neutro" titulo={t("Este registro no está disponible", "This registration is not available")}>
+          <p>
+            {vista.cerrado &&
+              deLaApi(vista.cerrado, idioma, "There are no guests to register for this booking right now.")}
+          </p>
+          <p className="chico">{deLaReserva}</p>
+        </Cabeza>
+        <div className="acciones">
+          <BotonWhatsApp
+            mensaje={t(
+              `Hola, tengo una duda sobre el registro de huéspedes de mi reserva ${reserva.codigo}.`,
+              `Hi, I have a question about the guest registration for my booking ${reserva.codigo}.`,
+            )}
+          />
+        </div>
+      </>
     );
   }
 
   if (registro && !editando) {
-    const n = registro.huespedes.length;
     return (
-      <Aviso tono="exito" titulo={`¡Listo! Registraste a ${n} ${n === 1 ? "huésped" : "huéspedes"}`}>
-        <DeLaReserva reserva={reserva} />
-        <p className="mt-2">
-          No tienes que hacer nada más. Si algo quedó mal, lo puedes corregir hasta el{" "}
-          {mostrarFechaHora(vista.corregirHasta)}.
-        </p>
+      <>
+        <Cabeza sello="ok" titulo={t("Registro guardado", "Registration saved")}>
+          <p>
+            {/* La hora en español termina en punto ("8:00 p. m."), así que no va al final de la frase. */}
+            {t(
+              `Hasta el ${f.fechaYHora(vista.corregirHasta)} lo puedes corregir. A esa hora se reporta.`,
+              `You can edit it until ${f.fechaYHora(vista.corregirHasta)}. We report it at that time.`,
+            )}
+          </p>
+          <p className="chico">{deLaReserva}</p>
+        </Cabeza>
         <ListaDeHuespedes huespedes={registro.huespedes} motivo={registro.motivo} />
-        <button
-          type="button"
-          onClick={() => setEditando(true)}
-          className="mt-4 rounded-full border border-teal-700 px-5 py-2 font-semibold text-teal-800 hover:bg-teal-50"
-        >
-          Corregir
-        </button>
-      </Aviso>
+        <div className="acciones">
+          <button type="button" className="btn btn-linea" onClick={() => setEditando(true)}>
+            {t("Corregir", "Edit")}
+          </button>
+        </div>
+      </>
     );
   }
 
@@ -239,13 +295,19 @@ export default function RegistroHuespedes() {
       });
       const datos = await r.json();
       if (!r.ok) {
-        setErrorAlGuardar(typeof datos.error === "string" ? datos.error : "No pudimos guardar el registro.");
+        setErrorAlGuardar(
+          mensajeDeError(
+            datos,
+            idioma,
+            t("No pudimos guardar el registro.", "We could not save the registration."),
+          ),
+        );
         return;
       }
       mostrar(datos as Vista);
       window.scrollTo({ top: 0, behavior: "smooth" });
     } catch {
-      setErrorAlGuardar(SIN_CONEXION);
+      setErrorAlGuardar(SIN_CONEXION[idioma]);
     } finally {
       setEnviando(false);
     }
@@ -253,290 +315,290 @@ export default function RegistroHuespedes() {
 
   const hayMenores = personas.some((p, i) => i > 0 && esMenor(p.tipoDocumento));
 
+  const quien = (i: number) =>
+    i === 0 ? t("Huésped principal", "Main guest") : t(`Acompañante ${i}`, `Companion ${i}`);
+  const escoge = (
+    <option value="" disabled>
+      {t("Escoge uno", "Choose one")}
+    </option>
+  );
+  const opciones = (lista: Record<string, string>) =>
+    Object.entries(lista).map(([clave, texto]) => (
+      <option key={clave} value={clave}>
+        {texto}
+      </option>
+    ));
+
   return (
-    <form onSubmit={enviar} className="space-y-5">
-      <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-        <h1 className="text-xl font-semibold text-slate-900">Registro de huéspedes</h1>
-        <DeLaReserva reserva={reserva} />
-        <p className="mt-3 text-sm leading-relaxed text-slate-600">
-          La ley pide que todo alojamiento registre a cada huésped en la Tarjeta de Registro Hotelero
-          (TRA) del Ministerio de Comercio, Industria y Turismo. Llénalo ahora y no tienes que hacerlo al
-          llegar. Lo puedes corregir hasta el {mostrarFechaHora(vista.corregirHasta)}.
-        </p>
-        <div className="mt-4 max-w-sm">
-          <Lista
-            etiqueta="Principal motivo del viaje"
-            value={motivo}
-            onChange={(e) => setMotivo(e.target.value as Motivo)}
-            required
-          >
-            <option value="" disabled>
-              Escoge uno
-            </option>
-            {Object.entries(MOTIVOS).map(([clave, texto]) => (
-              <option key={clave} value={clave}>
-                {texto}
-              </option>
-            ))}
-          </Lista>
-        </div>
-      </section>
-
-      {personas.map((p, i) => (
-        <fieldset
-          key={p.clave}
-          className="relative rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"
-        >
-          <legend className="sr-only">{i === 0 ? "Huésped principal" : `Acompañante ${i}`}</legend>
-          <h2 className="font-semibold text-slate-900" aria-hidden>
-            {i === 0 ? "Huésped principal" : `Acompañante ${i}`}
-          </h2>
-          {i > 0 && (
-            <button
-              type="button"
-              onClick={() => setPersonas((antes) => antes.filter((_, j) => j !== i))}
-              className="absolute top-5 right-5 text-sm font-medium text-slate-500 hover:text-red-700"
-            >
-              Quitar
-            </button>
+    <>
+      <Cabeza titulo={t("Registra a quienes se quedan", "Register everyone who is staying")}>
+        <p>
+          {t(
+            "La ley pide que todo alojamiento registre a cada huésped en la Tarjeta de Registro Hotelero (TRA). Llénalo ahora y no tienes que hacerlo al llegar.",
+            "Colombian law asks every lodging to register each guest (TRA). Fill it in now and you will not have to do it when you arrive.",
           )}
+        </p>
+        <p className="chico">{deLaReserva}</p>
+      </Cabeza>
 
-          <div className="mt-4 grid gap-4 sm:grid-cols-2">
-            <Lista
-              etiqueta="Tipo de documento"
-              value={p.tipoDocumento}
-              onChange={(e) => cambiar(i, "tipoDocumento", e.target.value as TipoDocumento)}
-              required
-            >
-              <option value="" disabled>
-                Escoge uno
-              </option>
-              {Object.entries(DOCUMENTOS)
-                .filter(([clave]) => i > 0 || clave !== "RC")
-                .map(([clave, texto]) => (
-                  <option key={clave} value={clave}>
-                    {texto}
-                  </option>
-                ))}
-            </Lista>
-            <Campo
-              etiqueta="Número de documento"
-              value={p.documento}
-              onChange={(e) => cambiar(i, "documento", e.target.value)}
-              inputMode={p.tipoDocumento === "PA" ? "text" : "numeric"}
-              autoComplete="off"
-              required
-              ayuda={p.terminaEn ? `Escríbelo otra vez: termina en ${p.terminaEn}.` : undefined}
-            />
-            <Campo
-              etiqueta="Nombres"
-              value={p.nombres}
-              onChange={(e) => cambiar(i, "nombres", e.target.value)}
-              autoComplete={i === 0 ? "given-name" : "off"}
-              required
-            />
-            <Campo
-              etiqueta="Apellidos"
-              value={p.apellidos}
-              onChange={(e) => cambiar(i, "apellidos", e.target.value)}
-              autoComplete={i === 0 ? "family-name" : "off"}
-              required
-            />
-            {p.tipoDocumento !== "" && p.tipoDocumento !== "CC" && (
-              <Campo
-                etiqueta="Fecha de nacimiento"
-                type="date"
-                min="1900-01-01"
-                value={p.fechaNacimiento}
-                onChange={(e) => cambiar(i, "fechaNacimiento", e.target.value)}
-                required
-                ayuda={p.terminaEn ? "Escríbela otra vez." : undefined}
-              />
+      {registro && (
+        <Aviso
+          tono="espera"
+          icono="lapiz"
+          titulo={t("Estás corrigiendo el registro", "You are editing the registration")}
+        >
+          <p>
+            {t(
+              `Los cambios quedan cuando toques Guardar. Hasta el ${f.fechaYHora(vista.corregirHasta)} hay tiempo.`,
+              `Changes are kept when you tap Save. You have until ${f.fechaYHora(vista.corregirHasta)}.`,
             )}
-            {esExtranjero(p.tipoDocumento) && (
-              <Campo
-                etiqueta="Nacionalidad"
-                list="paises"
-                value={p.nacionalidad}
-                onChange={(e) => cambiar(i, "nacionalidad", e.target.value)}
-                required
-              />
-            )}
-            {i > 0 && esMenor(p.tipoDocumento) && (
+          </p>
+        </Aviso>
+      )}
+
+      <form onSubmit={enviar} className="flex flex-col gap-8">
+        <Lista
+          etiqueta={t("Principal motivo del viaje", "Main reason for the trip")}
+          value={motivo}
+          onChange={(e) => setMotivo(e.target.value as Motivo)}
+          required
+        >
+          {escoge}
+          {opciones(motivos)}
+        </Lista>
+
+        {personas.map((p, i) => (
+          <fieldset key={p.clave} className="persona">
+            <legend className="sr-only">{quien(i)}</legend>
+            <div className="flex min-h-11 items-center justify-between gap-4">
+              <h2 aria-hidden>{quien(i)}</h2>
+              {i > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setPersonas((antes) => antes.filter((_, j) => j !== i))}
+                  className="btn-texto"
+                  aria-label={t(`Quitar al acompañante ${i}`, `Remove companion ${i}`)}
+                >
+                  {t("Quitar", "Remove")}
+                </button>
+              )}
+            </div>
+
+            <div className="campos">
               <Lista
-                etiqueta="Parentesco con el huésped principal"
-                value={p.parentesco}
-                onChange={(e) => cambiar(i, "parentesco", e.target.value as Parentesco)}
+                etiqueta={t("Tipo de documento", "ID type")}
+                value={p.tipoDocumento}
+                onChange={(e) => cambiar(i, "tipoDocumento", e.target.value as TipoDocumento)}
                 required
               >
-                <option value="" disabled>
-                  Escoge uno
-                </option>
-                {Object.entries(PARENTESCOS).map(([clave, texto]) => (
-                  <option key={clave} value={clave}>
-                    {texto}
-                  </option>
-                ))}
+                {escoge}
+                {Object.entries(documentos)
+                  .filter(([clave]) => i > 0 || clave !== "RC")
+                  .map(([clave, texto]) => (
+                    <option key={clave} value={clave}>
+                      {texto}
+                    </option>
+                  ))}
               </Lista>
-            )}
-          </div>
-
-          {i > 0 && (
-            <label className="mt-4 flex gap-2 text-sm text-slate-700">
-              <input
-                type="checkbox"
-                checked={p.comoElPrincipal}
-                onChange={(e) => cambiar(i, "comoElPrincipal", e.target.checked)}
-                className="mt-1 accent-teal-700"
-              />
-              <span>Vive en la misma ciudad que el huésped principal y viene del mismo lugar.</span>
-            </label>
-          )}
-          {(i === 0 || !p.comoElPrincipal) && (
-            <div className="mt-4 grid gap-4 sm:grid-cols-2">
               <Campo
-                etiqueta="Ciudad donde vive"
-                list="ciudades"
-                value={p.ciudadResidencia}
-                onChange={(e) => cambiar(i, "ciudadResidencia", e.target.value)}
+                etiqueta={t("Número de documento", "ID number")}
+                value={p.documento}
+                onChange={(e) => cambiar(i, "documento", e.target.value)}
+                inputMode={p.tipoDocumento === "PA" ? "text" : "numeric"}
+                autoComplete="off"
+                required
+                ayuda={
+                  p.terminaEn
+                    ? t(`Escríbelo otra vez: termina en ${p.terminaEn}.`, `Enter it again: it ends in ${p.terminaEn}.`)
+                    : undefined
+                }
+              />
+              <Campo
+                etiqueta={t("Nombres", "First names")}
+                value={p.nombres}
+                onChange={(e) => cambiar(i, "nombres", e.target.value)}
+                autoComplete={i === 0 ? "given-name" : "off"}
                 required
               />
               <Campo
-                etiqueta="Ciudad de donde viene"
-                list="ciudades"
-                value={p.ciudadProcedencia}
-                onChange={(e) => cambiar(i, "ciudadProcedencia", e.target.value)}
+                etiqueta={t("Apellidos", "Last names")}
+                value={p.apellidos}
+                onChange={(e) => cambiar(i, "apellidos", e.target.value)}
+                autoComplete={i === 0 ? "family-name" : "off"}
                 required
-                ayuda="La última en la que estuvo antes de llegar a las cabañas."
               />
+              {p.tipoDocumento !== "" && p.tipoDocumento !== "CC" && (
+                <Campo
+                  etiqueta={t("Fecha de nacimiento", "Date of birth")}
+                  type="date"
+                  min="1900-01-01"
+                  value={p.fechaNacimiento}
+                  onChange={(e) => cambiar(i, "fechaNacimiento", e.target.value)}
+                  required
+                  ayuda={p.terminaEn ? t("Escríbela otra vez.", "Enter it again.") : undefined}
+                />
+              )}
+              {esExtranjero(p.tipoDocumento) && (
+                <Campo
+                  etiqueta={t("Nacionalidad", "Nationality")}
+                  list="paises"
+                  value={p.nacionalidad}
+                  onChange={(e) => cambiar(i, "nacionalidad", e.target.value)}
+                  required
+                />
+              )}
+              {i > 0 && esMenor(p.tipoDocumento) && (
+                <Lista
+                  etiqueta={t("Parentesco con el huésped principal", "Relationship to the main guest")}
+                  value={p.parentesco}
+                  onChange={(e) => cambiar(i, "parentesco", e.target.value as Parentesco)}
+                  required
+                >
+                  {escoge}
+                  {opciones(parentescos)}
+                </Lista>
+              )}
             </div>
-          )}
-        </fieldset>
-      ))}
 
-      {personas.length < reserva.huespedes && (
-        <button
-          type="button"
-          onClick={() => setPersonas((antes) => [...antes, nuevaPersona(true)])}
-          className="w-full rounded-2xl border border-dashed border-slate-300 bg-white px-5 py-3 text-sm font-semibold text-teal-800 hover:border-teal-600"
-        >
-          + Agregar acompañante
-        </button>
-      )}
+            {i > 0 && (
+              <label className="casilla">
+                <input
+                  type="checkbox"
+                  checked={p.comoElPrincipal}
+                  onChange={(e) => cambiar(i, "comoElPrincipal", e.target.checked)}
+                />
+                <span>
+                  {t(
+                    "Vive en la misma ciudad que el huésped principal y viene del mismo lugar.",
+                    "Lives in the same city as the main guest and is coming from the same place.",
+                  )}
+                </span>
+              </label>
+            )}
+            {(i === 0 || !p.comoElPrincipal) && (
+              <div className="campos">
+                <Campo
+                  etiqueta={t("Ciudad donde vive", "City of residence")}
+                  list="ciudades"
+                  value={p.ciudadResidencia}
+                  onChange={(e) => cambiar(i, "ciudadResidencia", e.target.value)}
+                  required
+                />
+                <Campo
+                  etiqueta={t("Ciudad de donde viene", "City you are coming from")}
+                  list="ciudades"
+                  value={p.ciudadProcedencia}
+                  onChange={(e) => cambiar(i, "ciudadProcedencia", e.target.value)}
+                  required
+                  ayuda={t(
+                    "La última en la que estuvo antes de llegar a las cabañas.",
+                    "The last one visited before getting to the cabins.",
+                  )}
+                />
+              </div>
+            )}
+          </fieldset>
+        ))}
 
-      {hayMenores && (
-        <p className="rounded-lg bg-amber-50 p-4 text-sm text-amber-900">
-          Los menores de edad tienen que venir con su papá o su mamá. Si alguno viene con otra
-          persona, traigan la autorización escrita de sus papás.
-        </p>
-      )}
-
-      <label className="flex gap-2 text-sm text-slate-600">
-        <input
-          type="checkbox"
-          checked={acepta}
-          onChange={(e) => setAcepta(e.target.checked)}
-          required
-          className="mt-1 accent-teal-700"
-        />
-        <span>
-          Autorizo a Cabañas Marina del Rey a usar estos datos para registrarnos en la TRA y atender
-          nuestra estadía, según la Ley 1581 de 2012. Si registro a otras personas, ellas (o sus papás,
-          si son menores) me autorizaron a darlos.
-        </span>
-      </label>
-
-      {errorAlGuardar && <p className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{errorAlGuardar}</p>}
-
-      <div className="flex flex-wrap gap-3">
-        <button
-          type="submit"
-          disabled={enviando}
-          className="flex-1 rounded-full bg-teal-700 px-5 py-3 font-semibold text-white hover:bg-teal-800 disabled:opacity-60"
-        >
-          {enviando ? "Guardando…" : "Guardar el registro"}
-        </button>
-        {registro && (
+        {personas.length < reserva.huespedes && (
           <button
             type="button"
-            onClick={() => mostrar(vista)}
-            className="rounded-full border border-slate-300 px-5 py-3 font-semibold text-slate-700 hover:bg-slate-50"
+            onClick={() => setPersonas((antes) => [...antes, nuevaPersona(true)])}
+            className="btn btn-linea w-full"
           >
-            No cambiar nada
+            <Icono nombre="mas" grosor={2.6} tamano={20} />
+            {t("Agregar acompañante", "Add a companion")}
           </button>
         )}
-      </div>
 
-      <datalist id="ciudades">
-        {CIUDADES.map((c) => (
-          <option key={c} value={c} />
-        ))}
-      </datalist>
-      <datalist id="paises">
-        {PAISES.map((c) => (
-          <option key={c} value={c} />
-        ))}
-      </datalist>
-    </form>
-  );
-}
+        {hayMenores && (
+          <Aviso tono="espera" icono="informacion">
+            <p>
+              {t(
+                "Los menores de edad tienen que venir con su papá o su mamá. Si alguno viene con otra persona, traigan la autorización escrita de sus papás.",
+                "Minors have to come with their mother or father. If any of them comes with someone else, bring written permission from their parents.",
+              )}
+            </p>
+          </Aviso>
+        )}
 
-function DeLaReserva({ reserva }: { reserva: Vista["reserva"] }) {
-  return (
-    <p className="mt-1 text-sm text-slate-600">
-      Reserva <strong className="font-semibold text-slate-900">{reserva.codigo}</strong>
-      {reserva.cabana && <> · {reserva.cabana}</>} · {mostrarFecha(reserva.llegada)} a{" "}
-      {mostrarFecha(reserva.salida)}
-    </p>
+        <label className="casilla">
+          <input type="checkbox" checked={acepta} onChange={(e) => setAcepta(e.target.checked)} required />
+          <span>
+            {t(
+              "Autorizo a Cabañas Marina del Rey a usar estos datos para registrarnos en la TRA y atender nuestra estadía, según la Ley 1581 de 2012. Si registro a otras personas, ellas (o sus papás, si son menores) me autorizaron a darlos.",
+              "I authorize Cabañas Marina del Rey to use this data to register us (TRA) and look after our stay, under Colombian Law 1581 of 2012. If I register other people, they (or their parents, for minors) have allowed me to share their data.",
+            )}
+          </span>
+        </label>
+
+        {errorAlGuardar && (
+          <Aviso tono="mal" titulo={t("No se guardó", "Not saved")}>
+            <p>{errorAlGuardar}</p>
+          </Aviso>
+        )}
+
+        <div className="acciones">
+          <button type="submit" disabled={enviando} className="btn btn-sol btn-grande">
+            {enviando ? t("Guardando…", "Saving…") : t("Guardar el registro", "Save the registration")}
+          </button>
+          {registro && (
+            <button type="button" onClick={() => mostrar(vista)} className="btn btn-linea">
+              {t("No cambiar nada", "Keep it as it was")}
+            </button>
+          )}
+        </div>
+
+        <datalist id="ciudades">
+          {CIUDADES.map((c) => (
+            <option key={c} value={c} />
+          ))}
+        </datalist>
+        <datalist id="paises">
+          {PAISES.map((p) => (
+            <option key={p.es} value={p.es}>
+              {idioma === "en" ? p.en : undefined}
+            </option>
+          ))}
+        </datalist>
+      </form>
+    </>
   );
 }
 
 function ListaDeHuespedes({ huespedes, motivo }: { huespedes: HuespedRegistrado[]; motivo?: Motivo | null }) {
+  const { idioma, t } = useIdioma();
+  const { documentos, motivos, parentescos } = listasDelRegistro(idioma);
   return (
-    <div className="mt-5 rounded-xl bg-white/70 px-4 text-slate-700">
-      <ul className="divide-y divide-black/10">
+    <section className="border-t-[3px] border-tinta" aria-label={t("Huéspedes registrados", "Registered guests")}>
+      <ul>
         {huespedes.map((h, i) => (
-          <li key={`${h.tipoDocumento}${h.documento}${i}`} className="py-3">
-            <p className="font-medium text-slate-900">
-              {h.nombres} {h.apellidos}
-              {i === 0 && <span className="font-normal text-slate-500"> · huésped principal</span>}
+          <li key={`${h.tipoDocumento}${h.documento}${i}`} className="border-b-[1.5px] border-linea py-4">
+            <p className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <b>
+                {h.nombres} {h.apellidos}
+              </b>
+              {i === 0 && <span className="insignia">{t("Huésped principal", "Main guest")}</span>}
             </p>
-            <p className="text-sm">
-              {DOCUMENTOS[h.tipoDocumento]} {h.documento}
-              {h.parentesco && <> · {PARENTESCOS[h.parentesco]}</>}
-              {esExtranjero(h.tipoDocumento) && <> · {h.nacionalidad}</>}
+            <p className="num">
+              {documentos[h.tipoDocumento]} {h.documento}
+              {h.parentesco && `, ${parentescos[h.parentesco].toLowerCase()}`}
+              {esExtranjero(h.tipoDocumento) && `, ${h.nacionalidad}`}
             </p>
-            <p className="text-sm">
-              Vive en {h.ciudadResidencia} y viene de {h.ciudadProcedencia}
+            <p className="chico">
+              {t(
+                `Vive en ${h.ciudadResidencia} y viene de ${h.ciudadProcedencia}`,
+                `Lives in ${h.ciudadResidencia}, coming from ${h.ciudadProcedencia}`,
+              )}
             </p>
           </li>
         ))}
       </ul>
-      {motivo && <p className="border-t border-black/10 py-3 text-sm">Motivo del viaje: {MOTIVOS[motivo]}</p>}
-    </div>
-  );
-}
-
-const ESTILO_CAMPO =
-  "mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-900 outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-600/30";
-
-function Campo({ etiqueta, ayuda, ...props }: { etiqueta: string; ayuda?: string } & ComponentProps<"input">) {
-  return (
-    <label className="block text-sm">
-      <span className="font-medium text-slate-700">{etiqueta}</span>
-      <input {...props} className={ESTILO_CAMPO} />
-      {ayuda && <span className="mt-1 block text-xs text-slate-500">{ayuda}</span>}
-    </label>
-  );
-}
-
-function Lista({ etiqueta, children, ...props }: { etiqueta: string; children: ReactNode } & ComponentProps<"select">) {
-  return (
-    <label className="block text-sm">
-      <span className="font-medium text-slate-700">{etiqueta}</span>
-      <select {...props} className={ESTILO_CAMPO}>
-        {children}
-      </select>
-    </label>
+      {motivo && (
+        <p className="pt-4">
+          {t("Motivo del viaje:", "Reason for the trip:")} {motivos[motivo].toLowerCase()}
+        </p>
+      )}
+    </section>
   );
 }

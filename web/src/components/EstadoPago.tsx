@@ -3,13 +3,18 @@
 import { use, useEffect, useState } from "react";
 import { browser } from "react-dom";
 import {
-  Aviso,
+  AntesDeLlegar,
+  BotonRegistro,
   Detalle,
-  IrAlRegistro,
-  VolverACotizar,
+  FaltaConfiguracion,
+  VolverAReservar,
   type ReservaPublica,
 } from "@/components/AvisoReserva";
-import { mostrarHora } from "@/lib/formato";
+import { Cabeza } from "@/components/base/Aviso";
+import { BotonChat, BotonWhatsApp } from "@/components/sitio/Chat";
+import { useIdioma } from "@/components/sitio/IdiomaDeLaPagina";
+import { mensajeDeError, SIN_CONEXION } from "@/lib/errores";
+import { nombreCabana } from "@/lib/idiomas";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL;
 /** Mientras el banco no responde, se vuelve a preguntar cada 3 segundos, hasta por 1 minuto. */
@@ -35,6 +40,7 @@ export default function EstadoPago() {
   // El id del pago está en la dirección de la página, que solo existe en el navegador.
   use(browser("Lee el pago de la dirección de la página."));
 
+  const { idioma, t, f } = useIdioma();
   const [idPago] = useState(() => new URLSearchParams(window.location.search).get("id"));
   const [respuesta, setRespuesta] = useState<Respuesta | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -52,7 +58,7 @@ export default function EstadoPago() {
         const datos = await r.json();
         if (cancelado) return;
         if (!r.ok) {
-          setError(typeof datos.error === "string" ? datos.error : "No pudimos revisar tu pago.");
+          setError(mensajeDeError(datos, idioma, ""));
           return;
         }
         setRespuesta(datos as Respuesta);
@@ -61,7 +67,7 @@ export default function EstadoPago() {
           else setBancoSinResponder(true);
         }
       } catch {
-        if (!cancelado) setError("No se pudo conectar con el sistema de reservas.");
+        if (!cancelado) setError(SIN_CONEXION[idioma]);
       }
     };
     void consultar(1);
@@ -70,113 +76,206 @@ export default function EstadoPago() {
       cancelado = true;
       clearTimeout(temporizador);
     };
-  }, [idPago]);
+  }, [idPago, idioma]);
 
-  if (!API_URL) {
-    return (
-      <Aviso tono="error" titulo="Falta configuración">
-        Falta configurar <code>NEXT_PUBLIC_API_URL</code> en <code>web/.env.local</code>.
-      </Aviso>
-    );
-  }
+  if (!API_URL) return <FaltaConfiguracion />;
   if (!idPago) {
     return (
-      <Aviso tono="error" titulo="No encontramos el pago">
-        <VolverACotizar />
-      </Aviso>
+      <>
+        <Cabeza sello="mal" titulo={t("No encontramos el pago", "We could not find the payment")}>
+          <p>
+            {t(
+              "A esta página se llega después de pagar en Wompi. Si ya pagaste, no pagues otra vez: escríbenos y lo revisamos.",
+              "You get to this page after paying on Wompi. If you already paid, please do not pay again: message us and we will check.",
+            )}
+          </p>
+        </Cabeza>
+        <div className="acciones">
+          <VolverAReservar />
+          <BotonWhatsApp />
+        </div>
+      </>
     );
   }
-  if (error) {
+  if (error !== null) {
     return (
-      <Aviso tono="error" titulo="No pudimos revisar tu pago">
-        <p>{error}</p>
-        <p className="mt-2">Si ya pagaste, no pagues otra vez: escríbenos por WhatsApp.</p>
-      </Aviso>
+      <>
+        <Cabeza sello="mal" titulo={t("No pudimos revisar tu pago", "We could not check your payment")}>
+          <p>{error}</p>
+          <p>
+            {t(
+              "Si ya pagaste, no pagues otra vez: escríbenos y lo revisamos.",
+              "If you already paid, please do not pay again: message us and we will check.",
+            )}
+          </p>
+        </Cabeza>
+        <div className="acciones">
+          <button type="button" className="btn btn-sol" onClick={() => window.location.reload()}>
+            {t("Revisar otra vez", "Check again")}
+          </button>
+          <BotonWhatsApp />
+        </div>
+      </>
     );
   }
-  if (!respuesta) return <Aviso tono="neutro" titulo="Revisando tu pago…" />;
+  if (!respuesta) {
+    return <Cabeza sello="girando" titulo={t("Revisando tu pago", "Checking your payment")} />;
+  }
 
   const { estadoPago, reserva, urlPago, requiereRevision, registro } = respuesta;
+  const cabana = reserva.cabana && nombreCabana(reserva.cabana, idioma);
+  const ayuda = t(
+    `Hola, necesito ayuda con el pago de mi reserva ${reserva.codigo}.`,
+    `Hi, I need help with the payment for my booking ${reserva.codigo}.`,
+  );
 
   if (reserva.estado === "confirmada") {
     return (
-      <Aviso tono="exito" titulo="¡Tu reserva quedó confirmada!">
-        <p>
-          Tu código de reserva es <strong className="font-semibold">{reserva.codigo}</strong>.
-        </p>
-        {registro && <IrAlRegistro enlace={registro} />}
+      <>
+        <Cabeza
+          sello="ok"
+          titulo={
+            cabana
+              ? t(`Listo. La ${cabana} es tuya`, `All set. ${cabana} is yours`)
+              : t("Tu reserva quedó confirmada", "Your booking is confirmed")
+          }
+        >
+          <p>
+            {t("Recibimos tu anticipo. Guarda tu código:", "We got your deposit. Keep your code:")}{" "}
+            <b className="whitespace-nowrap">{reserva.codigo}</b>.
+          </p>
+        </Cabeza>
+        {registro && (
+          <div className="acciones">
+            <BotonRegistro enlace={registro} />
+          </div>
+        )}
         <Detalle reserva={reserva} anticipoPagado />
-      </Aviso>
+        <AntesDeLlegar conRegistro={registro !== null} />
+      </>
     );
   }
 
   if (requiereRevision) {
     return (
-      <Aviso tono="atencion" titulo="Recibimos tu pago">
-        <p>
-          Tenemos que revisar tu reserva a mano y te escribimos pronto por WhatsApp. Tu código es{" "}
-          <strong className="font-semibold">{reserva.codigo}</strong>.
-        </p>
+      <>
+        <Cabeza sello="espera" titulo={t("Estamos revisando tu pago", "We are checking your payment")}>
+          <p>
+            {t(
+              "Una persona del equipo lo revisa entre las 8:00\u00a0a.\u00a0m. y las 9:00\u00a0p.\u00a0m. y te escribe por WhatsApp. No pagues otra vez.",
+              "Someone from our team checks it between 8:00 am and 9:00 pm and messages you on WhatsApp. Please do not pay again.",
+            )}
+          </p>
+        </Cabeza>
         <Detalle reserva={reserva} anticipoPagado />
-      </Aviso>
+        <div className="acciones">
+          <BotonChat mensaje={ayuda} />
+        </div>
+      </>
     );
   }
 
   if (reserva.estado === "cancelada") {
     return (
-      <Aviso tono="neutro" titulo="Esta reserva fue cancelada">
-        <p>
-          Si te corresponde una devolución del anticipo, te la hacemos en máximo 15 días calendario.
-          Cualquier duda, escríbenos por WhatsApp con tu código{" "}
-          <strong className="font-semibold">{reserva.codigo}</strong>.
-        </p>
-      </Aviso>
+      <>
+        <Cabeza sello="neutro" titulo={t("Esta reserva está cancelada", "This booking is cancelled")}>
+          <p>
+            {t(
+              "Si te corresponde una devolución del anticipo, te la hacemos en máximo 15 días calendario.",
+              "If you are due a refund of your deposit, it takes up to 15 calendar days.",
+            )}
+          </p>
+        </Cabeza>
+        <div className="acciones">
+          <VolverAReservar />
+          <BotonChat
+            mensaje={t(
+              `Hola, tengo una duda sobre mi reserva cancelada ${reserva.codigo}.`,
+              `Hi, I have a question about my cancelled booking ${reserva.codigo}.`,
+            )}
+          />
+        </div>
+      </>
     );
   }
 
   // Aprobado pero todavía sin confirmar: pasa solo por un instante.
   if (estadoPago === "PENDING" || estadoPago === "APPROVED") {
     return (
-      <Aviso tono="neutro" titulo="Esperando la confirmación del banco…">
+      <>
+        <Cabeza
+          sello={bancoSinResponder ? "espera" : "girando"}
+          titulo={
+            bancoSinResponder
+              ? t("El banco todavía no responde", "The bank has not answered yet")
+              : t("Esperando la respuesta del banco", "Waiting for the bank")
+          }
+        >
+          {bancoSinResponder ? (
+            <p>
+              {/* La hora en español termina en punto ("3:32 p. m."), así que no va al final de la frase. */}
+              {reserva.apartadaHasta &&
+                t(
+                  `Tu cabaña sigue apartada hasta las ${f.hora(reserva.apartadaHasta)} y no tienes que pagar otra vez. `,
+                  `We are still holding your cabin until ${f.hora(reserva.apartadaHasta)} and you do not have to pay again. `,
+                )}
+              {t(
+                "Recarga esta página en unos minutos para ver cómo quedó el pago.",
+                "Reload this page in a few minutes to see the result.",
+              )}
+            </p>
+          ) : (
+            <p>
+              {t(
+                "Con PSE o Nequi puede tardar unos minutos. Esta página se actualiza sola. No pagues otra vez.",
+                "PSE and Nequi can take a few minutes. This page updates itself. Please do not pay again.",
+              )}
+            </p>
+          )}
+        </Cabeza>
         {bancoSinResponder && (
-          <p>
-            El banco todavía no responde.{" "}
-            {reserva.apartadaHasta && (
-              <>Tu cabaña sigue apartada hasta las {mostrarHora(reserva.apartadaHasta)} y </>
-            )}
-            {reserva.apartadaHasta ? "puedes" : "Puedes"} recargar esta página en unos minutos para
-            ver cómo quedó el pago.
-          </p>
+          <div className="acciones">
+            <button type="button" className="btn btn-sol" onClick={() => window.location.reload()}>
+              {t("Revisar otra vez", "Check again")}
+            </button>
+            <BotonChat mensaje={ayuda} />
+          </div>
         )}
         <Detalle reserva={reserva} />
-      </Aviso>
+      </>
     );
   }
 
   // Rechazado, anulado o con error.
+  const quedaTiempo = urlPago !== null && reserva.apartadaHasta !== null;
+  const sinCobro = estadoPago === "DECLINED" && t("No te cobramos nada. ", "You have not been charged. ");
   return (
-    <Aviso tono="error" titulo="El pago no se aprobó">
-      {urlPago && reserva.apartadaHasta ? (
-        <>
-          {/* La hora en español termina en punto ("3:32 p. m."), así que no va al final de la frase. */}
-          <p>
-            Tu cabaña sigue apartada hasta las {mostrarHora(reserva.apartadaHasta)} y puedes intentar
-            otra vez, con el mismo medio de pago o con otro.
-          </p>
-          <a
-            href={urlPago}
-            className="mt-4 inline-block rounded-full bg-teal-700 px-5 py-2.5 font-semibold text-white hover:bg-teal-800"
-          >
-            Intentar de nuevo
+    <>
+      <Cabeza sello="mal" titulo={t("El pago no se aprobó", "The payment was not approved")}>
+        <p>
+          {sinCobro}
+          {quedaTiempo
+            ? t(
+                `Hasta las ${f.hora(reserva.apartadaHasta!)} tu cabaña sigue apartada y puedes intentar otra vez, con el mismo medio de pago o con otro.`,
+                `Until ${f.hora(reserva.apartadaHasta!)} we are still holding your cabin and you can try again, with the same payment method or another one.`,
+              )
+            : t(
+                "Ya no queda tiempo para pagar este apartado. Mira si la cabaña sigue libre.",
+                "There is no time left to pay for this hold. Check if the cabin is still free.",
+              )}
+        </p>
+      </Cabeza>
+      <div className="acciones">
+        {quedaTiempo ? (
+          <a href={urlPago} className="btn btn-sol">
+            {t("Intentar otra vez", "Try again")}
           </a>
-        </>
-      ) : (
-        <>
-          <p>Ya no queda tiempo para pagar este apartado.</p>
-          <VolverACotizar />
-        </>
-      )}
+        ) : (
+          <VolverAReservar>{t("Ver si sigue libre", "Check if it is still free")}</VolverAReservar>
+        )}
+        <BotonChat mensaje={ayuda}>{t("Pedir ayuda por el chat", "Get help on the chat")}</BotonChat>
+      </div>
       <Detalle reserva={reserva} />
-    </Aviso>
+    </>
   );
 }

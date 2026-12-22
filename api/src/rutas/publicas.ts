@@ -3,6 +3,7 @@ import { Hono } from 'hono'
 import { z } from 'zod'
 import { POLITICA, textoPolitica } from '../lib/devoluciones.ts'
 import { consultarEstadia } from '../lib/estadias.ts'
+import { hoyEnColombia } from '../lib/fechas.ts'
 import {
   BANCOS,
   confirmarLlegada,
@@ -12,6 +13,7 @@ import {
   guardarDestino,
   revisarGiros,
 } from '../lib/giros.ts'
+import { buscarConContacto, datosDeBusqueda, devolucionDe, siCancelaHoy } from '../lib/mi-reserva.ts'
 import {
   datosRegistro,
   enlaceDeRegistro,
@@ -24,6 +26,7 @@ import {
   aplicarPago,
   buscarReserva,
   codigoDeEnlaceCorto,
+  enlaceCorto,
   enlaceParaReserva,
   reservarDirecta,
   resumenPublico,
@@ -43,6 +46,7 @@ publicas.use('/pagos/*', corsPagina)
 publicas.use('/pagar/*', corsPagina)
 publicas.use('/devoluciones/*', corsPagina)
 publicas.use('/registro/*', corsPagina)
+publicas.use('/mi-reserva', corsPagina)
 
 const SIN_WOMPI = 'El pago en línea todavía no está configurado (faltan las llaves de Wompi en la API).'
 
@@ -199,6 +203,35 @@ publicas.post(
     if (problema) return c.json({ error: problema }, 409)
     const guardada = await buscarReserva(supabase, r.codigo)
     return c.json(await vistaDelRegistro(supabase, guardada ?? r))
+  },
+)
+
+// El huésped busca su reserva en /mi-reserva con el código y el celular o correo con
+// que reservó. Va por POST para que esos datos no queden en ninguna dirección. No
+// cancela nada: dice cuánto se devolvería, y la cancelación la hace una persona.
+const NO_ESTA = { error: 'No encontramos una reserva con esos datos.' }
+
+publicas.post(
+  '/mi-reserva',
+  zValidator('json', datosDeBusqueda, (r, c) => {
+    if (!r.success) return c.json(NO_ESTA, 404)
+  }),
+  async (c) => {
+    const { codigo, contacto } = c.req.valid('json')
+    const supabase = supabaseServidor(c.env)
+    const r = await buscarConContacto(supabase, codigo, contacto)
+    if (!r) return c.json(NO_ESTA, 404)
+
+    const puedePagar = r.estado === 'apartada' && tiempoParaPagar(r) > MINIMO_PARA_REINTENTAR_MS
+    // Si ya se fue, el registro está cerrado: no se ofrece.
+    const yaSeFue = r.salida < hoyEnColombia()
+    const [pagar, registro, cancelacion, devolucion] = await Promise.all([
+      puedePagar ? enlaceCorto(c.env, r.codigo) : null,
+      yaSeFue ? null : registroDe(c.env, r),
+      siCancelaHoy(supabase, r),
+      devolucionDe(supabase, r),
+    ])
+    return c.json({ reserva: resumenPublico(r), pagar, registro, siCancelaHoy: cancelacion, devolucion })
   },
 )
 

@@ -22,17 +22,17 @@ export default function Reservas({ reservas, alCambiar }: { reservas: Reserva[];
   if (reservas.length === 0) return <Vacio>No hay reservas próximas.</Vacio>;
   return (
     <>
-      <ul className="divide-y divide-slate-100 rounded-2xl border border-slate-200 bg-white px-5 shadow-sm">
+      <ul className="lista-tarjeta">
         {reservas.map((r) => (
           <li
             key={r.codigo ?? `${r.cabana}-${r.llegada}`}
             className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-4"
           >
             <div className="min-w-0">
-              <p className="font-medium text-slate-900">
+              <p className="font-semibold">
                 {r.cabana} · {mostrarFecha(r.llegada)} a {mostrarFecha(r.salida)}
               </p>
-              <p className="mt-0.5 text-sm text-slate-600">
+              <p className="mt-0.5 chico">
                 {[
                   CANALES[r.canal] ?? r.canal,
                   r.huesped,
@@ -43,13 +43,13 @@ export default function Reservas({ reservas, alCambiar }: { reservas: Reserva[];
                 {r.codigo && <span className="whitespace-nowrap"> · {r.codigo}</span>}
               </p>
               {r.cancelable && r.anticipo !== null && r.total !== null && (
-                <p className="mt-0.5 text-sm text-slate-500">
+                <p className="mt-0.5 chico">
                   Anticipo {pesos.format(r.anticipo)}, faltan {pesos.format(r.total - r.anticipo)}
                 </p>
               )}
             </div>
             {r.estado === "apartada" ? (
-              <span className="rounded-full bg-amber-100 px-3 py-1 text-xs font-semibold text-amber-900">
+              <span className="insignia insignia-espera">
                 Esperando el pago
               </span>
             ) : (
@@ -63,7 +63,7 @@ export default function Reservas({ reservas, alCambiar }: { reservas: Reserva[];
           </li>
         ))}
       </ul>
-      <p className="mt-3 text-sm text-slate-500">
+      <p className="mt-3 chico">
         Las reservas de Airbnb, Booking y Expedia se cancelan en cada plataforma.
       </p>
       {porCancelar && (
@@ -93,7 +93,7 @@ function Registro({ reserva, registro }: { reserva: Reserva; registro: RegistroD
       `Hola, ${primerNombre(reserva.huesped)}. Para tu reserva ${reserva.codigo} en Cabañas Marina del Rey, registra aquí a todos los que vienen (lo pide la ley en todo alojamiento): ${enlace}`,
     );
     return (
-      <div className="w-full rounded-lg bg-amber-50 p-3 text-sm text-amber-950">
+      <div className="w-full rounded-md bg-manta p-4 text-[#4a3305]">
         <p>Falta el registro de huéspedes para la TRA. Mándale el enlace:</p>
         <div className="mt-2 flex flex-wrap gap-2">
           {whatsApp && <BotonEnlace href={whatsApp}>Mandar por WhatsApp</BotonEnlace>}
@@ -109,22 +109,22 @@ function Registro({ reserva, registro }: { reserva: Reserva; registro: RegistroD
   }
 
   return (
-    <div className="w-full rounded-lg bg-slate-50 p-3 text-sm text-slate-700">
+    <div className="w-full rounded-md bg-cal p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p>
           {registro.reportadoEn ? (
             <>
-              <span className="font-medium text-emerald-800">Reportada a la TRA</span> el{" "}
+              <span className="font-medium text-palma">Reportada a la TRA</span> el{" "}
               {mostrarFechaHora(registro.reportadoEn)}
               {registro.simulado && (
-                <span className="ml-1 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-900">
+                <span className="insignia insignia-espera ml-1">
                   Reporte simulado
                 </span>
               )}
             </>
           ) : (
             <>
-              <span className="font-medium text-emerald-800">Registro listo</span>: {huespedes.length} de{" "}
+              <span className="font-medium text-palma">Registro listo</span>: {huespedes.length} de{" "}
               {reserva.huespedes} {reserva.huespedes === 1 ? "huésped" : "huéspedes"}. Se reporta a la TRA la
               noche de la llegada.
             </>
@@ -134,23 +134,23 @@ function Registro({ reserva, registro }: { reserva: Reserva; registro: RegistroD
           type="button"
           onClick={() => setAbierto(!abierto)}
           aria-expanded={abierto}
-          className="font-medium text-teal-800 hover:underline"
+          className="btn-texto"
         >
           {abierto ? "Ocultar huéspedes" : "Ver huéspedes"}
         </button>
       </div>
       {huespedes.some((h) => esExtranjero(h.tipoDocumento)) && (
-        <p className="mt-1 text-amber-900">
+        <p className="mt-1 text-[#6b4700]">
           Hay extranjeros: repórtalos también en el SIRE de Migración Colombia.
         </p>
       )}
       {abierto && (
-        <ul className="mt-2 divide-y divide-slate-200">
+        <ul className="mt-2 divide-y-[1.5px] divide-linea">
           {huespedes.map((h, i) => (
             <li key={`${h.tipoDocumento}${h.documento}`} className="py-2">
-              <p className="font-medium text-slate-900">
+              <p className="font-semibold">
                 {h.nombres} {h.apellidos}
-                {i === 0 && <span className="font-normal text-slate-500"> · principal</span>}
+                {i === 0 && <span className="font-normal text-tinta2"> · principal</span>}
               </p>
               <p>
                 {[

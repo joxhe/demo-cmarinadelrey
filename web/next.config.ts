@@ -9,6 +9,10 @@ const nextConfig: NextConfig = {
   // Sin servidor no hay optimizador de imágenes de Next.js.
   images: { unoptimized: true },
 
+  // Hay tres <html> distintos (español, inglés y el panel), así que la página 404
+  // va aparte, en src/app/global-not-found.tsx.
+  experimental: { globalNotFound: true },
+
   // En local la página se abre en http://lvh.me:3000 (un dominio que apunta a
   // 127.0.0.1) porque Wompi bloquea las direcciones de regreso a localhost.
   allowedDevOrigins: ["lvh.me"],

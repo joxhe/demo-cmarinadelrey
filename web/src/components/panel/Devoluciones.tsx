@@ -37,11 +37,11 @@ export default function Devoluciones({ resumen, alCambiar }: { resumen: Resumen;
     <div className="space-y-8">
       {resumen.sinDefinir.length > 0 && (
         <section className="space-y-3">
-          <h2 className="text-lg font-semibold text-slate-900">Canceladas en Smoobu</h2>
+          <h2 className="text-2xl">Canceladas en Smoobu</h2>
           {resumen.sinDefinir.map((r) => (
             <div
               key={r.codigo}
-              className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-950"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-md bg-manta p-5 text-[#4a3305]"
             >
               <p>
                 <strong className="font-semibold">{r.huesped}</strong> ({r.codigo}) ya pagó. Falta decir
@@ -55,7 +55,7 @@ export default function Devoluciones({ resumen, alCambiar }: { resumen: Resumen;
 
       {alertas.length > 0 && (
         <section className="space-y-3">
-          <h2 className="text-lg font-semibold text-slate-900">Por revisar</h2>
+          <h2 className="text-2xl">Por revisar</h2>
           {alertas.map((d) => (
             <Alerta key={d.id} d={d} alCambiar={alCambiar} />
           ))}
@@ -63,7 +63,7 @@ export default function Devoluciones({ resumen, alCambiar }: { resumen: Resumen;
       )}
 
       <section className="space-y-3">
-        <h2 className="text-lg font-semibold text-slate-900">Por devolver</h2>
+        <h2 className="text-2xl">Por devolver</h2>
         {pendientes.length === 0 ? (
           <Vacio>No hay devoluciones por aprobar.</Vacio>
         ) : (
@@ -76,9 +76,9 @@ export default function Devoluciones({ resumen, alCambiar }: { resumen: Resumen;
 
       {enviadas.length > 0 && (
         <section className="space-y-3" aria-live="polite">
-          <h2 className="text-lg font-semibold text-slate-900">En camino</h2>
+          <h2 className="text-2xl">En camino</h2>
           {enviadas.map((d) => (
-            <div key={d.id} className="rounded-2xl border border-sky-200 bg-sky-50 p-5 text-sm text-sky-950">
+            <div key={d.id} className="rounded-md bg-piscina p-5">
               <p className="font-semibold">
                 {pesos.format(d.valor)} para {d.huesped} ({d.codigo}) {d.simulada && <GiroSimulado />}
               </p>
@@ -96,8 +96,8 @@ export default function Devoluciones({ resumen, alCambiar }: { resumen: Resumen;
 
       {hechas.length > 0 && (
         <section className="space-y-3">
-          <h2 className="text-lg font-semibold text-slate-900">Hechas</h2>
-          <ul className="divide-y divide-slate-100 rounded-2xl border border-slate-200 bg-white px-5 shadow-sm">
+          <h2 className="text-2xl">Hechas</h2>
+          <ul className="lista-tarjeta">
             {hechas.map((d) => (
               <Hecha key={d.id} d={d} />
             ))}
@@ -152,14 +152,14 @@ function Pendiente({ d, resumen, alCambiar }: { d: Devolucion; resumen: Resumen;
 
   const problema = error ?? d.ultimoError;
   return (
-    <article className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+    <article className="tarjeta">
       <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-2">
         <div>
-          <p className="text-2xl font-semibold text-slate-900 tabular-nums">{pesos.format(d.valor)}</p>
-          <p className="mt-1 text-sm text-slate-700">
+          <p className="num text-[26px] leading-tight font-bold">{pesos.format(d.valor)}</p>
+          <p className="mt-1 text-tinta">
             {d.huesped} · {d.codigo}
           </p>
-          <p className="text-sm text-slate-500">
+          <p className="chico">
             {MOTIVOS[d.motivo]}. Pagó {pesos.format(d.pagado)}.
           </p>
         </div>
@@ -173,15 +173,15 @@ function Pendiente({ d, resumen, alCambiar }: { d: Devolucion; resumen: Resumen;
       )}
 
       {cuenta ? (
-        <div className="mt-4 rounded-lg bg-slate-50 p-4 text-sm text-slate-700">
-          <p className="font-medium text-slate-900">
+        <div className="mt-4 rounded-md bg-cal p-4">
+          <p className="font-semibold">
             {cuenta.nombreBanco} {cuenta.cuenta}
           </p>
           <p>
             {cuenta.titular}, {cuenta.tipoDocumento} {cuenta.documento}
           </p>
           {d.huesped && !esLaMismaPersona(cuenta.titular, d.huesped) && (
-            <p className="mt-2 font-medium text-amber-800">
+            <p className="mt-2 font-medium text-[#6b4700]">
               El titular no es quien reservó. Confírmalo con el huésped antes de aprobar.
             </p>
           )}
@@ -191,12 +191,12 @@ function Pendiente({ d, resumen, alCambiar }: { d: Devolucion; resumen: Resumen;
       )}
 
       {!d.puedoAprobar ? (
-        <p className="mt-4 text-sm text-slate-600">
+        <p className="mt-4 chico">
           Pasa de tu tope de {pesos.format(resumen.usuario.tope ?? 0)}. La tiene que aprobar el dueño.
         </p>
       ) : paso === "confirmar" && cuenta ? (
         <div className="mt-4 flex flex-wrap items-center gap-2">
-          <p className="mr-2 text-sm text-slate-900">
+          <p className="mr-2 text-tinta">
             ¿Mandar {pesos.format(d.valor)} a {cuenta.nombreBanco} {cuenta.cuenta}?
             {resumen.girosSimulados && " Es un giro simulado: no se mueve plata."}
           </p>
@@ -244,7 +244,7 @@ function PedirCuenta({ d }: { d: Devolucion }) {
   );
 
   return (
-    <div className="mt-4 rounded-lg bg-amber-50 p-4 text-sm text-amber-950">
+    <div className="mt-4 rounded-md bg-manta p-4 text-[#4a3305]">
       <p>Falta que el huésped diga a qué cuenta se le devuelve. Mándale el enlace:</p>
       <div className="mt-3 flex flex-wrap gap-2">
         {whatsApp && <BotonEnlace href={whatsApp}>Mandar por WhatsApp</BotonEnlace>}
@@ -262,7 +262,7 @@ function PedirCuenta({ d }: { d: Devolucion }) {
 /** Marca los giros de mentira, para que nadie crea que el banco los confirmó. */
 function GiroSimulado() {
   return (
-    <span className="ml-1 inline-block whitespace-nowrap rounded-full bg-amber-100 px-2 py-0.5 align-middle text-xs font-semibold text-amber-900">
+    <span className="insignia insignia-espera ml-1 align-middle">
       Giro simulado
     </span>
   );
@@ -284,7 +284,7 @@ function Alerta({ d, alCambiar }: { d: Devolucion; alCambiar: () => void }) {
     `Hola, ${primerNombre(d.huesped)}. Estamos revisando la devolución de ${pesos.format(d.valor)} de tu reserva ${d.codigo}. Te escribimos apenas tengamos respuesta del banco.`,
   );
   return (
-    <article className="rounded-2xl border border-red-200 bg-red-50 p-5 text-sm text-red-950">
+    <article className="rounded-md bg-ixora2 p-5 text-[#5e1a0f]">
       <p className="font-semibold">
         {noLlego ? "El huésped dice que no le ha llegado" : "Lleva más de 24 horas en camino"}{" "}
         {d.simulada && <GiroSimulado />}
@@ -371,16 +371,16 @@ function Hecha({ d }: { d: Devolucion }) {
     `Hola, ${primerNombre(d.huesped)}. Ya te devolvimos ${pesos.format(d.valor)} de tu reserva ${d.codigo}. Comprobante: ${d.comprobante}. Confírmanos aquí si te llegó: ${window.location.origin}/devolucion?e=${d.enlace}`,
   );
   return (
-    <li className="flex flex-wrap items-start justify-between gap-3 py-4 text-sm">
+    <li className="flex flex-wrap items-start justify-between gap-3 py-4">
       <div className="min-w-0">
-        <p className="font-medium text-slate-900">
+        <p className="font-semibold">
           {pesos.format(d.valor)} para {d.huesped} ({d.codigo}) {d.simulada && <GiroSimulado />}
         </p>
-        <p className="text-slate-500">
+        <p className="text-tinta2">
           {d.hechaEn && `${mostrarFechaHora(d.hechaEn)} · `}Aprobó {d.aprobadaPor} · Comprobante{" "}
           {d.comprobante}
         </p>
-        <p className={d.confirma === "llego" ? "font-medium text-emerald-700" : "text-slate-500"}>
+        <p className={d.confirma === "llego" ? "font-medium text-palma" : "text-tinta2"}>
           {d.confirma === "llego"
             ? "El huésped confirmó que le llegó"
             : d.resueltaEn
@@ -405,7 +405,7 @@ function Plazo({ limite, hoy }: { limite: string; hoy: string }) {
         : `${dias === 1 ? "Queda 1 día" : `Quedan ${dias} días`} (${mostrarFecha(limite)})`;
   return (
     <span
-      className={`rounded-full px-3 py-1 text-xs font-semibold ${dias <= 3 ? "bg-red-100 text-red-800" : "bg-slate-100 text-slate-700"}`}
+      className={`insignia ${dias <= 3 ? "insignia-mal" : ""}`}
     >
       {texto}
     </span>
